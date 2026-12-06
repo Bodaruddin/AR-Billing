@@ -81,24 +81,17 @@ object QrAndShareHelper {
     }
 
     private fun buildDefaultPrintAttributes(format: PaperFormat): PrintAttributes {
-        val mediaSize = when (format) {
-            PaperFormat.THERMAL_58MM -> PrintAttributes.MediaSize("AR_POS_58MM", "58mm Thermal", 2283, 6500)
-            PaperFormat.THERMAL_80MM -> PrintAttributes.MediaSize("AR_POS_80MM", "80mm Thermal", 3150, 8000)
-            PaperFormat.MINI_4X6 -> PrintAttributes.MediaSize.NA_INDEX_4X6
-            PaperFormat.A5 -> PrintAttributes.MediaSize.ISO_A5
-            PaperFormat.LETTER -> PrintAttributes.MediaSize.NA_LETTER
-            PaperFormat.A4 -> PrintAttributes.MediaSize.ISO_A4
+        val builder = PrintAttributes.Builder()
+        when (format) {
+            PaperFormat.MINI_4X6 -> builder.setMediaSize(PrintAttributes.MediaSize.NA_INDEX_4X6)
+            PaperFormat.A5 -> builder.setMediaSize(PrintAttributes.MediaSize.ISO_A5)
+            PaperFormat.LETTER -> builder.setMediaSize(PrintAttributes.MediaSize.NA_LETTER)
+            PaperFormat.A4 -> builder.setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            PaperFormat.THERMAL_58MM, PaperFormat.THERMAL_80MM -> {
+                // Leave MediaSize & ColorMode unset so thermal PrintServices use their own roll preset
+            }
         }
-        val colorMode = if (format.isThermalRoll) {
-            PrintAttributes.COLOR_MODE_MONOCHROME
-        } else {
-            PrintAttributes.COLOR_MODE_COLOR
-        }
-        return PrintAttributes.Builder()
-            .setMediaSize(mediaSize)
-            .setColorMode(colorMode)
-            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-            .build()
+        return builder.build()
     }
 
     fun printAdaptivePdf(
@@ -197,6 +190,23 @@ object QrAndShareHelper {
         preferredFormat: PaperFormat = PaperFormat.A4
     ) {
         printAdaptivePdf(context, jobName, preferredFormat) { pdfFile }
+    }
+
+    fun openPdfInViewer(context: Context, pdfFile: File) {
+        try {
+            val uri: Uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open PDF with Print App"))
+        } catch (e: Exception) {
+            Toast.makeText(context, e.localizedMessage ?: "No PDF print app found", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun shareFile(

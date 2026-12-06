@@ -30,6 +30,8 @@ import com.example.templates.PaperFormat
 import com.example.templates.PdfInvoiceGenerator
 import com.example.templates.QrAndShareHelper
 import com.example.templates.ReportExportGenerator
+import com.example.templates.ThermalBluetoothPrinter
+import com.example.ui.components.PrintOptionsDialog
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.util.Formatters
@@ -423,6 +425,7 @@ private fun PaymentReceiptDialog(
     val context = LocalContext.current
     var selectedSize by remember(settings.paperFormat) { mutableStateOf(settings.paperFormat) }
     val paper = remember(selectedSize) { PaperFormat.fromKey(selectedSize) }
+    var showPrintDialog by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -515,21 +518,7 @@ private fun PaymentReceiptDialog(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = {
-                            QrAndShareHelper.printAdaptivePdf(
-                                context = context,
-                                jobName = "PaymentReceipt_${payment.id}",
-                                preferredFormat = paper
-                            ) { targetFormat ->
-                                PdfInvoiceGenerator.generatePaymentReceiptPdf(
-                                    context,
-                                    payment,
-                                    customer,
-                                    settings,
-                                    targetFormat.key
-                                )
-                            }
-                        },
+                        onClick = { showPrintDialog = true },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -568,6 +557,54 @@ private fun PaymentReceiptDialog(
                 }
             }
         }
+    }
+
+    if (showPrintDialog) {
+        PrintOptionsDialog(
+            title = "Print Payment Receipt",
+            preferredFormat = paper,
+            shopName = settings.shopName,
+            onDismiss = { showPrintDialog = false },
+            onBuildEscPosBytes = { widthMm, useImageMode ->
+                if (useImageMode) {
+                    val thermalPaper = if (widthMm <= 60) PaperFormat.THERMAL_58MM else PaperFormat.THERMAL_80MM
+                    val pdf = PdfInvoiceGenerator.generatePaymentReceiptPdf(
+                        context,
+                        payment,
+                        customer,
+                        settings,
+                        thermalPaper.key
+                    )
+                    ThermalBluetoothPrinter.buildPdfRasterEscPosBytes(pdf, widthMm)
+                } else {
+                    ThermalBluetoothPrinter.buildPaymentReceiptEscPosBytes(
+                        payment = payment,
+                        customer = customer,
+                        settings = settings,
+                        widthMm = widthMm
+                    )
+                }
+            },
+            onSystemPrint = {
+                QrAndShareHelper.printAdaptivePdf(
+                    context = context,
+                    jobName = "PaymentReceipt_${payment.id}",
+                    preferredFormat = paper
+                ) { targetFormat ->
+                    PdfInvoiceGenerator.generatePaymentReceiptPdf(
+                        context,
+                        payment,
+                        customer,
+                        settings,
+                        targetFormat.key
+                    )
+                }
+            },
+            onOpenPdfInApp = {
+                val pdf = PdfInvoiceGenerator.generatePaymentReceiptPdf(context, payment, customer, settings, selectedSize)
+                QrAndShareHelper.openPdfInViewer(context, pdf)
+            }
+        )
     }
 }
 

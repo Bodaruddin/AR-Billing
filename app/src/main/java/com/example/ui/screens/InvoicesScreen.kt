@@ -26,6 +26,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.ShopSettingsEntity
 import com.example.templates.*
+import com.example.ui.components.PrintOptionsDialog
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -228,6 +229,7 @@ fun InvoiceDetailDialog(
         settings.toTemplateConfig().copy(paperFormat = activePaperFormat)
     }
     var showPayDialog by remember { mutableStateOf(false) }
+    var showPrintDialog by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -332,27 +334,7 @@ fun InvoiceDetailDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    val selectedPaper = PaperFormat.fromKey(activePaperFormat)
-                                    QrAndShareHelper.printAdaptivePdf(
-                                        context = context,
-                                        jobName = "Invoice_${invoice.invoiceNumber}",
-                                        preferredFormat = selectedPaper
-                                    ) { targetFormat ->
-                                        val tplForPrint = if (targetFormat.isThermalRoll) {
-                                            InvoiceTemplateType.COMPACT_THERMAL.id
-                                        } else {
-                                            activeTemplateId
-                                        }
-                                        PdfInvoiceGenerator.generateInvoicePdf(
-                                            context = context,
-                                            invoice = invoice.copy(templateId = tplForPrint),
-                                            settings = settings,
-                                            templateId = tplForPrint,
-                                            config = activeConfig.copy(paperFormat = targetFormat.key)
-                                        )
-                                    }
-                                },
+                                onClick = { showPrintDialog = true },
                                 modifier = Modifier.weight(1f).testTag("print_invoice_button")
                             ) {
                                 Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -410,6 +392,76 @@ fun InvoiceDetailDialog(
                 }
             }
         }
+    }
+
+    if (showPrintDialog) {
+        val selectedPaper = PaperFormat.fromKey(activePaperFormat)
+        PrintOptionsDialog(
+            title = "Print Invoice ${invoice.invoiceNumber}",
+            preferredFormat = selectedPaper,
+            shopName = settings.shopName,
+            onDismiss = { showPrintDialog = false },
+            onBuildEscPosBytes = { widthMm, useImageMode ->
+                if (useImageMode) {
+                    val thermalPaper = if (widthMm <= 60) PaperFormat.THERMAL_58MM else PaperFormat.THERMAL_80MM
+                    val pdf = PdfInvoiceGenerator.generateInvoicePdf(
+                        context = context,
+                        invoice = invoice.copy(templateId = InvoiceTemplateType.COMPACT_THERMAL.id),
+                        settings = settings,
+                        templateId = InvoiceTemplateType.COMPACT_THERMAL.id,
+                        config = activeConfig.copy(paperFormat = thermalPaper.key)
+                    )
+                    ThermalBluetoothPrinter.buildPdfRasterEscPosBytes(pdf, widthMm)
+                } else {
+                    val qrBmp = if (activeConfig.showQrCode) {
+                        QrAndShareHelper.generateUpiQrBitmap(
+                            upiId = settings.upiId,
+                            shopName = settings.shopName,
+                            amount = if (invoice.dueAmount > 0.01) invoice.dueAmount else invoice.grandTotal,
+                            invoiceNumber = invoice.invoiceNumber,
+                            sizePx = 180
+                        )
+                    } else null
+                    ThermalBluetoothPrinter.buildInvoiceEscPosBytes(
+                        invoice = invoice,
+                        settings = settings,
+                        config = activeConfig,
+                        widthMm = widthMm,
+                        qrBitmap = qrBmp
+                    )
+                }
+            },
+            onSystemPrint = {
+                QrAndShareHelper.printAdaptivePdf(
+                    context = context,
+                    jobName = "Invoice_${invoice.invoiceNumber}",
+                    preferredFormat = selectedPaper
+                ) { targetFormat ->
+                    val tplForPrint = if (targetFormat.isThermalRoll) {
+                        InvoiceTemplateType.COMPACT_THERMAL.id
+                    } else {
+                        activeTemplateId
+                    }
+                    PdfInvoiceGenerator.generateInvoicePdf(
+                        context = context,
+                        invoice = invoice.copy(templateId = tplForPrint),
+                        settings = settings,
+                        templateId = tplForPrint,
+                        config = activeConfig.copy(paperFormat = targetFormat.key)
+                    )
+                }
+            },
+            onOpenPdfInApp = {
+                val pdf = PdfInvoiceGenerator.generateInvoicePdf(
+                    context = context,
+                    invoice = invoice.copy(templateId = activeTemplateId),
+                    settings = settings,
+                    templateId = activeTemplateId,
+                    config = activeConfig
+                )
+                QrAndShareHelper.openPdfInViewer(context, pdf)
+            }
+        )
     }
 
     if (showPayDialog) {
