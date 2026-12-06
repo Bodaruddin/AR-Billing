@@ -34,10 +34,10 @@ data class SyncSummaryState(
 )
 
 class FirestoreSyncEngine(
-    private val db: FirebaseFirestore,
+    private val db: FirebaseFirestore?,
     private val dao: ShopDao,
     private val networkMonitor: NetworkMonitor,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth?
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -52,10 +52,10 @@ class FirestoreSyncEngine(
         activeUserId = userId
         scope.launch {
             networkMonitor.isOnline.collect { online ->
-                val currentAuthUid = auth.currentUser?.uid
+                val currentAuthUid = auth?.currentUser?.uid
                 if (!online) {
                     _syncState.value = _syncState.value.copy(status = SyncVisualStatus.OFFLINE)
-                } else if (currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
+                } else if (db == null || auth == null || currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
                     _syncState.value = _syncState.value.copy(status = SyncVisualStatus.LOCAL_ONLY, lastErrorMessage = null)
                 } else {
                     syncAll(userId)
@@ -66,12 +66,12 @@ class FirestoreSyncEngine(
 
     fun triggerBackgroundSync(userId: String) {
         if (userId.isBlank()) return
-        val currentAuthUid = auth.currentUser?.uid
+        val currentAuthUid = auth?.currentUser?.uid
         if (!networkMonitor.isOnline.value) {
             _syncState.value = _syncState.value.copy(status = SyncVisualStatus.OFFLINE)
             return
         }
-        if (currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
+        if (db == null || auth == null || currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
             _syncState.value = _syncState.value.copy(status = SyncVisualStatus.LOCAL_ONLY, lastErrorMessage = null)
             return
         }
@@ -88,8 +88,9 @@ class FirestoreSyncEngine(
 
     suspend fun syncAll(userId: String): Result<Unit> = syncMutex.withLock {
         if (userId.isBlank()) return@withLock Result.failure(IllegalStateException("User ID blank"))
-        val currentAuthUid = auth.currentUser?.uid
-        if (currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
+        val firestore = db
+        val currentAuthUid = auth?.currentUser?.uid
+        if (firestore == null || auth == null || currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
             _syncState.value = _syncState.value.copy(
                 status = if (networkMonitor.isOnline.value) SyncVisualStatus.LOCAL_ONLY else SyncVisualStatus.OFFLINE,
                 lastErrorMessage = null
@@ -112,7 +113,7 @@ class FirestoreSyncEngine(
                     if (item.operation == "DELETE") {
                         val path = "users/$userId/${item.collectionName}/${item.documentId}"
                         try {
-                            db.collection("users").document(userId)
+                            firestore.collection("users").document(userId)
                                 .collection(item.collectionName)
                                 .document(item.documentId)
                                 .delete()
@@ -124,7 +125,7 @@ class FirestoreSyncEngine(
                             throw e
                         }
                     } else {
-                        pushUpsert(userId, item.collectionName, item.documentId)
+                        pushUpsert(firestore, userId, item.collectionName, item.documentId)
                     }
                     dao.removeSyncItem(item.key)
                 } catch (e: CancellationException) {
@@ -144,7 +145,7 @@ class FirestoreSyncEngine(
             }
 
             // Pull latest cloud state for cross-device sync (without overwriting pending local edits)
-            pullCloudCollections(userId)
+            pullCloudCollections(firestore, userId)
 
             val remaining = dao.getAllSyncItems(userId)
             if (remaining.any { it.status == "FAILED" } || firstError != null) {
@@ -174,8 +175,8 @@ class FirestoreSyncEngine(
         }
     }
 
-    private suspend fun pushUpsert(userId: String, collectionName: String, documentId: String) {
-        val docRef = db.collection("users").document(userId).collection(collectionName).document(documentId)
+    private suspend fun pushUpsert(firestore: FirebaseFirestore, userId: String, collectionName: String, documentId: String) {
+        val docRef = firestore.collection("users").document(userId).collection(collectionName).document(documentId)
         val path = docRef.path
         val existingDoc = try {
             docRef.get().await()
@@ -519,8 +520,8 @@ class FirestoreSyncEngine(
     }
 
     @Suppress("UNCHECKED_CAST")
-    private suspend fun pullCloudCollections(userId: String) {
-        val userRef = db.collection("users").document(userId)
+    private suspend fun pullCloudCollections(firestore: FirebaseFirestore, userId: String) {
+        val userRef = firestore.collection("users").document(userId)
 
         suspend fun fetchCollection(name: String): List<DocumentSnapshot> {
             val path = "users/$userId/$name"

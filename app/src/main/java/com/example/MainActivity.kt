@@ -42,6 +42,7 @@ import com.example.ui.theme.ActiveNavGlow
 import com.example.ui.theme.BottomNavNavy
 import com.example.ui.viewmodel.ShopViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -79,15 +80,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val auth = remember { Firebase.auth }
-            var currentUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
+            val firebaseReady = remember(applicationContext) {
+                runCatching { FirebaseApp.getApps(applicationContext).isNotEmpty() }.getOrDefault(false)
+            }
+            val auth = remember(firebaseReady) {
+                if (firebaseReady) runCatching { Firebase.auth }.getOrNull() else null
+            }
+            var currentUser by remember(auth) { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
 
             DisposableEffect(auth) {
-                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-                    currentUser = firebaseAuth.currentUser
+                if (auth != null) {
+                    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                        currentUser = firebaseAuth.currentUser
+                    }
+                    auth.addAuthStateListener(listener)
+                    onDispose { auth.removeAuthStateListener(listener) }
+                } else {
+                    onDispose {}
                 }
-                auth.addAuthStateListener(listener)
-                onDispose { auth.removeAuthStateListener(listener) }
             }
 
             val activeUid = currentUser?.uid ?: ShopRepository.LOCAL_DEFAULT_USER_ID
@@ -95,7 +105,8 @@ class MainActivity : ComponentActivity() {
                 ShopAppRoot(
                     activeUid = activeUid,
                     user = currentUser,
-                    onAuthChanged = { currentUser = auth.currentUser }
+                    firebaseReady = firebaseReady,
+                    onAuthChanged = { currentUser = auth?.currentUser }
                 )
             }
         }
@@ -106,6 +117,7 @@ class MainActivity : ComponentActivity() {
 private fun ShopAppRoot(
     activeUid: String,
     user: FirebaseUser?,
+    firebaseReady: Boolean,
     onAuthChanged: () -> Unit
 ) {
     val context = LocalContext.current
@@ -119,9 +131,22 @@ private fun ShopAppRoot(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val dao = ShopDatabase.getInstance(app).shopDao()
-                val firestore = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val isFirebaseReady = firebaseReady &&
+                    runCatching { FirebaseApp.getApps(app).isNotEmpty() }.getOrDefault(false)
+                val firestore = if (isFirebaseReady) {
+                    runCatching {
+                        FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                val firebaseAuth = if (isFirebaseReady) {
+                    runCatching { Firebase.auth }.getOrNull()
+                } else {
+                    null
+                }
                 val networkMonitor = NetworkMonitor(app)
-                val syncEngine = FirestoreSyncEngine(firestore, dao, networkMonitor, Firebase.auth)
+                val syncEngine = FirestoreSyncEngine(firestore, dao, networkMonitor, firebaseAuth)
                 val repository = ShopRepository(dao, syncEngine)
                 return ShopViewModel(
                     repository = repository,
