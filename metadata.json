@@ -1,0 +1,6 @@
+{
+  "name": "AR Mobile",
+  "description": "Offline-first billing, GST invoicing, IMEI inventory, customer/supplier ledger, expense tracking, and cloud sync app for mobile and electronics shops in India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

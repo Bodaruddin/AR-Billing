@@ -1,0 +1,307 @@
+{
+  "entities": {
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Shop profile, GST configuration, invoice numbering, and template customization",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "businessType": { "type": "string" },
+        "gstin": { "type": "string" },
+        "upiId": { "type": "string" },
+        "bankDetails": { "type": "string" },
+        "invoicePrefix": { "type": "string" },
+        "nextInvoiceNumber": { "type": "integer" },
+        "currencySymbol": { "type": "string" },
+        "defaultPaymentMethod": { "type": "string" },
+        "gstEnabledByDefault": { "type": "boolean" },
+        "defaultGstRate": { "type": "number" },
+        "defaultTemplateId": { "type": "string" },
+        "gstTemplateId": { "type": "string" },
+        "nonGstTemplateId": { "type": "string" },
+        "thermalTemplateId": { "type": "string" },
+        "templateConfig": { "type": "object" },
+        "invoiceFooter": { "type": "string" },
+        "termsAndConditions": { "type": "string" },
+        "darkThemeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "logoUri": { "type": "string" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "shopName", "invoicePrefix", "nextInvoiceNumber", "currencySymbol", "defaultTemplateId", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Mobile or electronics inventory item with pricing, stock alerts, and GST rate",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "brand": { "type": "string" },
+        "model": { "type": "string" },
+        "category": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "hsnCode": { "type": "string" },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "gstRate": { "type": "number" },
+        "stockQty": { "type": "integer" },
+        "minStockAlert": { "type": "integer" },
+        "warrantyMonths": { "type": "integer" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "imageUri": { "type": "string" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "purchasePrice", "sellingPrice", "gstRate", "stockQty", "minStockAlert", "warrantyMonths", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "ImeiUnit": {
+      "title": "ImeiUnit",
+      "description": "Serialized IMEI / Serial number tracking unit linked to a product",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "imei1": { "type": "string" },
+        "imei2": { "type": "string" },
+        "serialNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["IN_STOCK", "SOLD", "RETURNED"] },
+        "invoiceId": { "type": "string" },
+        "purchaseId": { "type": "string" },
+        "warrantyMonths": { "type": "integer" },
+        "soldAtEpochMs": { "type": "integer" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "productName", "status", "warrantyMonths", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Audit log for stock-in, sale-out, purchase-return, and manual adjustments",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["STOCK_IN", "SALE_OUT", "PURCHASE_RETURN", "ADJUSTMENT"] },
+        "quantityDelta": { "type": "integer" },
+        "unitPrice": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "note": { "type": "string" },
+        "timestampEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "productName", "movementType", "quantityDelta", "unitPrice", "timestampEpochMs", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Shop customer profile with purchase, payment, and due balances",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "gstin": { "type": "string" },
+        "totalPurchases": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "pendingDues": { "type": "number" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "totalPurchases", "totalPaid", "pendingDues", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "CustomerPayment": {
+      "title": "CustomerPayment",
+      "description": "Customer payment receipt applied against pending dues or invoices",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "note": { "type": "string" },
+        "paidAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "amount", "paymentMethod", "paidAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Electronics distributor or supplier ledger record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "gstin": { "type": "string" },
+        "totalPurchased": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "totalPurchased", "totalPaid", "outstandingBalance", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase bill or purchase return with bounded line items",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "purchaseNumber": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "purchaseType": { "type": "string", "enum": ["PURCHASE", "RETURN"] },
+        "note": { "type": "string" },
+        "items": { "type": "array" },
+        "purchaseDateEpochMs": { "type": "integer" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "purchaseNumber", "supplierId", "supplierName", "totalAmount", "paidAmount", "dueAmount", "paymentMethod", "purchaseType", "items", "purchaseDateEpochMs", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "GST or non-GST sales invoice with discounts, IMEI tracking, and payment breakdown",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerAddress": { "type": "string" },
+        "customerGstin": { "type": "string" },
+        "gstBill": { "type": "boolean" },
+        "subtotal": { "type": "number" },
+        "itemDiscountTotal": { "type": "number" },
+        "billDiscountAmount": { "type": "number" },
+        "billDiscountPercent": { "type": "number" },
+        "gstTotal": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PARTIAL", "DUE"] },
+        "paymentMethod": { "type": "string" },
+        "templateId": { "type": "string" },
+        "notes": { "type": "string" },
+        "terms": { "type": "string" },
+        "items": { "type": "array" },
+        "invoiceDateEpochMs": { "type": "integer" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "invoiceNumber", "customerName", "gstBill", "subtotal", "itemDiscountTotal", "billDiscountAmount", "billDiscountPercent", "gstTotal", "grandTotal", "paidAmount", "dueAmount", "paymentStatus", "paymentMethod", "templateId", "items", "invoiceDateEpochMs", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Daily shop operating expense entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "note": { "type": "string" },
+        "expenseDateEpochMs": { "type": "integer" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "amount", "paymentMethod", "expenseDateEpochMs", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Shop staff profile with PIN hash and role-based permissions",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "MANAGER", "CASHIER", "INVENTORY"] },
+        "pinHash": { "type": "string" },
+        "active": { "type": "boolean" },
+        "canCreateBill": { "type": "boolean" },
+        "canManageInventory": { "type": "boolean" },
+        "canManageCustomers": { "type": "boolean" },
+        "canViewReports": { "type": "boolean" },
+        "canManageSettings": { "type": "boolean" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "role", "pinHash", "active", "canCreateBill", "canManageInventory", "canManageCustomers", "canViewReports", "canManageSettings", "updatedAtEpochMs", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/shop_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ShopSettings" },
+      "description": "Shop settings and template preferences owned by user"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Inventory products owned by user"
+    },
+    "/users/{userId}/imei_units/{unitId}": {
+      "schema": { "$ref": "#/entities/ImeiUnit" },
+      "description": "Tracked IMEI/serial device units owned by user"
+    },
+    "/users/{userId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Stock movement ledger owned by user"
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customers owned by user"
+    },
+    "/users/{userId}/customer_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/CustomerPayment" },
+      "description": "Customer payment entries owned by user"
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Suppliers owned by user"
+    },
+    "/users/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Purchase invoices and returns owned by user"
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Sales invoices owned by user"
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Shop expenses owned by user"
+    },
+    "/users/{userId}/staff_accounts/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Role-based staff accounts owned by user"
+    }
+  }
+}

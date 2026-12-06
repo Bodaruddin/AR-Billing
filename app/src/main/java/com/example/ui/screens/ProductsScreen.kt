@@ -1,0 +1,733 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
+import com.example.R
+import com.example.data.local.*
+import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.WarningAmber
+import com.example.util.Formatters
+
+@Composable
+fun ProductsScreen(
+    products: List<ProductEntity>,
+    imeiUnits: List<ImeiUnitEntity>,
+    stockMovements: List<StockMovementEntity>,
+    suppliers: List<SupplierEntity>,
+    purchases: List<PurchaseEntity>,
+    settings: ShopSettingsEntity,
+    onSaveProduct: (ProductEntity, List<String>, String) -> Unit,
+    onDeleteProduct: (String) -> Unit,
+    onQuickRefill: (ProductEntity, Int) -> Unit,
+    onAddImei: (ProductEntity, String, String, String) -> Unit,
+    onSaveSupplier: (SupplierEntity) -> Unit,
+    onRecordPurchase: (SupplierEntity, List<PurchaseLineItem>, Double, String, Boolean, String) -> Unit
+) {
+    var activeTab by remember { mutableStateOf(0) } // 0=Products, 1=IMEI, 2=Movements, 3=Suppliers & Purchases
+    var searchQuery by remember { mutableStateOf("") }
+    var showScanner by remember { mutableStateOf(false) }
+    var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
+    var showProductDialog by remember { mutableStateOf(false) }
+    var refillTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var addImeiTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var showSupplierDialog by remember { mutableStateOf(false) }
+    var showPurchaseDialog by remember { mutableStateOf(false) }
+    var purchaseIsReturn by remember { mutableStateOf(false) }
+
+    val totalValuation = remember(products) { products.sumOf { it.purchasePrice * it.stockQty } }
+    val totalRetailValue = remember(products) { products.sumOf { it.sellingPrice * it.stockQty } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Inventory & Purchases", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Stock Value: ${Formatters.formatCurrency(totalValuation, settings.currencySymbol)} • Retail: ${Formatters.formatCurrency(totalRetailValue, settings.currencySymbol)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FilledTonalButton(
+                onClick = {
+                    when (activeTab) {
+                        3 -> {
+                            purchaseIsReturn = false
+                            showPurchaseDialog = true
+                        }
+                        else -> {
+                            editingProduct = null
+                            showProductDialog = true
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("add_product_fab")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (activeTab == 3) "Purchase" else "Product")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Products (${products.size})", "IMEI / Serial (${imeiUnits.size})", "Stock Log", "Suppliers & Purchases").forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = activeTab == idx,
+                    onClick = { activeTab = idx },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search name, brand, barcode, IMEI...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            )
+            FilledIconButton(onClick = { showScanner = true }, modifier = Modifier.size(50.dp)) {
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan barcode")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        when (activeTab) {
+            0 -> {
+                val filtered = products.filter { p ->
+                    val q = searchQuery.trim().lowercase()
+                    q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) ||
+                        p.model.lowercase().contains(q) || p.barcode.lowercase().contains(q) || p.sku.lowercase().contains(q)
+                }
+                if (filtered.isEmpty()) {
+                    EmptyTabMessage("No products yet. Add smartphones, accessories, or electronics.")
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { prod ->
+                            val profitPerUnit = prod.sellingPrice - prod.purchasePrice
+                            val isLow = prod.stockQty in 1..prod.minStockAlert
+                            val isOut = prod.stockQty <= 0
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!prod.imageUri.isNullOrBlank()) {
+                                            Image(
+                                                painter = rememberAsyncImagePainter(prod.imageUri),
+                                                contentDescription = prod.name,
+                                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.img_phone_sample_1796554420614),
+                                                contentDescription = prod.name,
+                                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(prod.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                listOf(prod.brand, prod.model, prod.category).filter { it.isNotBlank() }.joinToString(" • "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                "Sell: ${Formatters.formatCurrency(prod.sellingPrice, settings.currencySymbol)}  |  Cost: ${Formatters.formatCurrency(prod.purchasePrice, settings.currencySymbol)}  |  Margin: ${Formatters.formatCurrency(profitPerUnit, settings.currencySymbol)}",
+                                                fontSize = 11.5.sp,
+                                                color = SuccessGreen,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Surface(
+                                            color = when {
+                                                isOut -> DangerRed.copy(alpha = 0.14f)
+                                                isLow -> WarningAmber.copy(alpha = 0.18f)
+                                                else -> SuccessGreen.copy(alpha = 0.14f)
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isOut) "Out" else "${prod.stockQty} left",
+                                                color = when {
+                                                    isOut -> DangerRed
+                                                    isLow -> Color(0xFFB45309)
+                                                    else -> SuccessGreen
+                                                },
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.5.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { refillTarget = prod }, modifier = Modifier.weight(1f)) {
+                                            Text("+ Stock", fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(onClick = { addImeiTarget = prod }, modifier = Modifier.weight(1f)) {
+                                            Text("+ IMEI", fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                editingProduct = prod
+                                                showProductDialog = true
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Edit", fontSize = 12.sp) }
+                                        IconButton(onClick = { onDeleteProduct(prod.id) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete product", tint = DangerRed)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                val filteredImeis = imeiUnits.filter { u ->
+                    val q = searchQuery.trim().lowercase()
+                    q.isEmpty() || u.imei1.lowercase().contains(q) || u.imei2.lowercase().contains(q) ||
+                        u.serialNumber.lowercase().contains(q) || u.productName.lowercase().contains(q)
+                }
+                if (filteredImeis.isEmpty()) {
+                    EmptyTabMessage("No IMEI or serial numbers tracked yet.")
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp)
+                    ) {
+                        items(filteredImeis, key = { it.id }) { u ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(u.productName, fontWeight = FontWeight.Bold)
+                                        if (u.imei1.isNotBlank()) Text("IMEI 1: ${u.imei1}", fontSize = 12.sp)
+                                        if (u.imei2.isNotBlank()) Text("IMEI 2: ${u.imei2}", fontSize = 12.sp)
+                                        if (u.serialNumber.isNotBlank()) Text("S/N: ${u.serialNumber}", fontSize = 12.sp)
+                                        Text("Warranty: ${u.warrantyMonths} Months", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Surface(
+                                        color = if (u.status == "IN_STOCK") SuccessGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            u.status,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (u.status == "IN_STOCK") SuccessGreen else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
+                if (stockMovements.isEmpty()) {
+                    EmptyTabMessage("No stock movements recorded yet.")
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp)
+                    ) {
+                        items(stockMovements, key = { it.id }) { m ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(m.productName, fontWeight = FontWeight.Bold)
+                                        Text("${m.movementType} • ${m.note}", style = MaterialTheme.typography.bodySmall)
+                                        Text(Formatters.formatDateTime(m.timestampEpochMs), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(
+                                        text = if (m.quantityDelta >= 0) "+${m.quantityDelta}" else "${m.quantityDelta}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = if (m.quantityDelta >= 0) SuccessGreen else DangerRed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            3 -> {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 96.dp)
+                ) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { showSupplierDialog = true }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add Supplier")
+                            }
+                            Button(
+                                onClick = {
+                                    purchaseIsReturn = false
+                                    showPurchaseDialog = true
+                                },
+                                enabled = suppliers.isNotEmpty() && products.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Record Purchase")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    purchaseIsReturn = true
+                                    showPurchaseDialog = true
+                                },
+                                enabled = suppliers.isNotEmpty() && products.isNotEmpty(),
+                                modifier = Modifier.weight(0.9f)
+                            ) {
+                                Text("Return")
+                            }
+                        }
+                    }
+
+                    item {
+                        Text("Suppliers (${suppliers.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    items(suppliers, key = { it.id }) { sup ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(sup.name, fontWeight = FontWeight.Bold)
+                                    Text("${sup.phone} • GSTIN: ${sup.gstin.ifBlank { "N/A" }}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Purchased: ${Formatters.formatCurrency(sup.totalPurchased, settings.currencySymbol)}", fontSize = 12.sp)
+                                    Text(
+                                        "Balance: ${Formatters.formatCurrency(sup.outstandingBalance, settings.currencySymbol)}",
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (sup.outstandingBalance > 0) DangerRed else SuccessGreen,
+                                        fontSize = 12.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Text("Purchase History (${purchases.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    items(purchases, key = { it.id }) { pur ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text("${pur.purchaseNumber} (${pur.purchaseType})", fontWeight = FontWeight.Bold)
+                                    Text("${pur.supplierName} • ${Formatters.formatDate(pur.purchaseDateEpochMs)}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(Formatters.formatCurrency(pur.totalAmount, settings.currencySymbol), fontWeight = FontWeight.Bold)
+                                    Text("Due: ${Formatters.formatCurrency(pur.dueAmount, settings.currencySymbol)}", fontSize = 11.sp, color = if (pur.dueAmount > 0) DangerRed else SuccessGreen)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showScanner) {
+        BarcodeScannerDialog(
+            onDismiss = { showScanner = false },
+            onScanned = { code ->
+                showScanner = false
+                searchQuery = code
+            }
+        )
+    }
+
+    if (showProductDialog) {
+        ProductEditorDialog(
+            existing = editingProduct,
+            suppliers = suppliers,
+            onDismiss = { showProductDialog = false },
+            onSave = { prod, imeis, serial ->
+                onSaveProduct(prod, imeis, serial)
+                showProductDialog = false
+            }
+        )
+    }
+
+    refillTarget?.let { target ->
+        var qtyStr by remember { mutableStateOf("5") }
+        AlertDialog(
+            onDismissRequest = { refillTarget = null },
+            title = { Text("Refill Stock: ${target.name}") },
+            text = {
+                OutlinedTextField(
+                    value = qtyStr,
+                    onValueChange = { qtyStr = it },
+                    label = { Text("Quantity to add") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val qty = qtyStr.toIntOrNull() ?: 0
+                    if (qty > 0) onQuickRefill(target, qty)
+                    refillTarget = null
+                }) { Text("Add Stock") }
+            },
+            dismissButton = { TextButton(onClick = { refillTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    addImeiTarget?.let { target ->
+        var imei1 by remember { mutableStateOf("") }
+        var imei2 by remember { mutableStateOf("") }
+        var serial by remember { mutableStateOf("") }
+        var scanForImei by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { addImeiTarget = null },
+            title = { Text("Add IMEI / Serial to ${target.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = imei1, onValueChange = { imei1 = it }, label = { Text("IMEI 1") }, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { scanForImei = true }) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan IMEI")
+                        }
+                    }
+                    OutlinedTextField(value = imei2, onValueChange = { imei2 = it }, label = { Text("IMEI 2 (Optional)") })
+                    OutlinedTextField(value = serial, onValueChange = { serial = it }, label = { Text("Serial Number") })
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (imei1.isNotBlank() || serial.isNotBlank()) {
+                            onAddImei(target, imei1, imei2, serial)
+                            addImeiTarget = null
+                        }
+                    }
+                ) { Text("Save Unit") }
+            },
+            dismissButton = { TextButton(onClick = { addImeiTarget = null }) { Text("Cancel") } }
+        )
+        if (scanForImei) {
+            BarcodeScannerDialog(
+                title = "Scan Device IMEI",
+                onDismiss = { scanForImei = false },
+                onScanned = {
+                    imei1 = it
+                    scanForImei = false
+                }
+            )
+        }
+    }
+
+    if (showSupplierDialog) {
+        var name by remember { mutableStateOf("") }
+        var phone by remember { mutableStateOf("") }
+        var address by remember { mutableStateOf("") }
+        var gstin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSupplierDialog = false },
+            title = { Text("Add Supplier") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name *") })
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                    OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") })
+                    OutlinedTextField(value = gstin, onValueChange = { gstin = it }, label = { Text("GSTIN (Optional)") })
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            onSaveSupplier(SupplierEntity(name = name.trim(), phone = phone.trim(), address = address.trim(), gstin = gstin.trim()))
+                            showSupplierDialog = false
+                        }
+                    },
+                    enabled = name.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showSupplierDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showPurchaseDialog && suppliers.isNotEmpty() && products.isNotEmpty()) {
+        var selectedSup by remember { mutableStateOf(suppliers.first()) }
+        var selectedProd by remember { mutableStateOf(products.first()) }
+        var qtyStr by remember { mutableStateOf("1") }
+        var costStr by remember { mutableStateOf(selectedProd.purchasePrice.toInt().toString()) }
+        var paidStr by remember { mutableStateOf("") }
+        var imeisStr by remember { mutableStateOf("") }
+        var payMethod by remember { mutableStateOf("Bank Transfer") }
+        var note by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showPurchaseDialog = false },
+            title = { Text(if (purchaseIsReturn) "Record Purchase Return" else "Record Product Purchase") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Supplier:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        suppliers.forEach { s ->
+                            FilterChip(selected = selectedSup.id == s.id, onClick = { selectedSup = s }, label = { Text(s.name) })
+                        }
+                    }
+                    Text("Product:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        products.forEach { p ->
+                            FilterChip(selected = selectedProd.id == p.id, onClick = {
+                                selectedProd = p
+                                costStr = p.purchasePrice.toInt().toString()
+                            }, label = { Text(p.name) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Unit Cost") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1.2f))
+                    }
+                    OutlinedTextField(value = paidStr, onValueChange = { paidStr = it }, label = { Text("Paid Amount (leave blank for full)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    if (!purchaseIsReturn) {
+                        OutlinedTextField(value = imeisStr, onValueChange = { imeisStr = it }, label = { Text("IMEIs (comma separated, optional)") })
+                    }
+                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note / Bill No.") })
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val qty = (qtyStr.toIntOrNull() ?: 1).coerceAtLeast(1)
+                    val cost = (costStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    val total = qty * cost
+                    val paid = paidStr.toDoubleOrNull() ?: total
+                    val imeis = imeisStr.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    onRecordPurchase(
+                        selectedSup,
+                        listOf(PurchaseLineItem(selectedProd.id, selectedProd.name, qty, cost, total, imeis)),
+                        paid,
+                        payMethod,
+                        purchaseIsReturn,
+                        note
+                    )
+                    showPurchaseDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showPurchaseDialog = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun ProductEditorDialog(
+    existing: ProductEntity?,
+    suppliers: List<SupplierEntity>,
+    onDismiss: () -> Unit,
+    onSave: (ProductEntity, List<String>, String) -> Unit
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var brand by remember { mutableStateOf(existing?.brand ?: "") }
+    var model by remember { mutableStateOf(existing?.model ?: "") }
+    var category by remember { mutableStateOf(existing?.category ?: "Smartphones") }
+    var sku by remember { mutableStateOf(existing?.sku ?: "") }
+    var barcode by remember { mutableStateOf(existing?.barcode ?: "") }
+    var hsnCode by remember { mutableStateOf(existing?.hsnCode ?: "8517") }
+    var purchasePrice by remember { mutableStateOf(existing?.purchasePrice?.toString() ?: "") }
+    var sellingPrice by remember { mutableStateOf(existing?.sellingPrice?.toString() ?: "") }
+    var gstRate by remember { mutableStateOf(existing?.gstRate?.toString() ?: "18") }
+    var stockQty by remember { mutableStateOf(existing?.stockQty?.toString() ?: "1") }
+    var minStockAlert by remember { mutableStateOf(existing?.minStockAlert?.toString() ?: "5") }
+    var warrantyMonths by remember { mutableStateOf(existing?.warrantyMonths?.toString() ?: "12") }
+    var imageUri by remember { mutableStateOf(existing?.imageUri) }
+    var imeiRaw by remember { mutableStateOf("") }
+    var serialNum by remember { mutableStateOf("") }
+    var showBarcodeScan by remember { mutableStateOf(false) }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) imageUri = uri.toString()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add Product" else "Edit Product") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (imageUri == null) "Pick Product Photo" else "Photo Selected (Change)")
+                }
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name *") }, modifier = Modifier.testTag("product_name_input"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Model") }, modifier = Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Smartphones", "Accessories", "Audio", "Chargers", "Smartwatches", "Tablets").forEach { cat ->
+                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { showBarcodeScan = true }) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan product barcode")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it }, label = { Text("HSN") }, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = purchasePrice, onValueChange = { purchasePrice = it }, label = { Text("Purchase ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = sellingPrice, onValueChange = { sellingPrice = it }, label = { Text("Selling ₹ *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = stockQty, onValueChange = { stockQty = it }, label = { Text("Stock Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = minStockAlert, onValueChange = { minStockAlert = it }, label = { Text("Min Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = gstRate, onValueChange = { gstRate = it }, label = { Text("GST %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = warrantyMonths, onValueChange = { warrantyMonths = it }, label = { Text("Warranty (m)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                }
+                if (existing == null) {
+                    OutlinedTextField(value = imeiRaw, onValueChange = { imeiRaw = it }, label = { Text("IMEIs (comma separated, optional)") })
+                    OutlinedTextField(value = serialNum, onValueChange = { serialNum = it }, label = { Text("Serial No. (optional)") })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val prod = (existing ?: ProductEntity()).copy(
+                        name = name.trim(),
+                        brand = brand.trim(),
+                        model = model.trim(),
+                        category = category,
+                        sku = sku.trim(),
+                        barcode = barcode.trim(),
+                        hsnCode = hsnCode.trim(),
+                        purchasePrice = (purchasePrice.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                        sellingPrice = (sellingPrice.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                        gstRate = (gstRate.toDoubleOrNull() ?: 18.0).coerceIn(0.0, 28.0),
+                        stockQty = (stockQty.toIntOrNull() ?: 0).coerceAtLeast(0),
+                        minStockAlert = (minStockAlert.toIntOrNull() ?: 5).coerceAtLeast(0),
+                        warrantyMonths = (warrantyMonths.toIntOrNull() ?: 12).coerceIn(0, 120),
+                        supplierId = suppliers.firstOrNull()?.id ?: existing?.supplierId.orEmpty(),
+                        supplierName = suppliers.firstOrNull()?.name ?: existing?.supplierName.orEmpty(),
+                        imageUri = imageUri
+                    )
+                    val imeis = imeiRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    onSave(prod, imeis, serialNum)
+                },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("save_product_button")
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+
+    if (showBarcodeScan) {
+        BarcodeScannerDialog(
+            title = "Scan Product Barcode",
+            onDismiss = { showBarcodeScan = false },
+            onScanned = {
+                barcode = it
+                showBarcodeScan = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun EmptyTabMessage(message: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
