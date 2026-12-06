@@ -24,21 +24,15 @@ object PdfInvoiceGenerator {
         val template = InvoiceTemplateType.fromId(templateId)
         val paper = PaperFormat.fromKey(config.paperFormat)
         val items = LineItemJsonCodec.decodeInvoiceItems(invoice.itemsJson)
-        val pageWidth = paper.widthPt
-        val pageHeight = if (paper.isThermalRoll) {
-            val baseH = if (paper == PaperFormat.THERMAL_58MM) 380 else 420
-            val perItem = if (paper == PaperFormat.THERMAL_58MM) 44 else 52
-            (baseH + items.size * perItem).coerceAtLeast(460)
+        val isThermalLayout = template == InvoiceTemplateType.COMPACT_THERMAL || paper.isThermalRoll
+        val effectivePaper = if (template == InvoiceTemplateType.COMPACT_THERMAL && !paper.isThermalRoll) {
+            PaperFormat.THERMAL_80MM
         } else {
-            paper.heightPt
+            paper
         }
+        val pageWidth = effectivePaper.widthPt
 
-        val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
-        val page = doc.startPage(pageInfo)
-        val canvas = page.canvas
-
-        val logoBitmap = loadLogoBitmap(context, settings.logoUri)
+        val logoBitmap = if (isThermalLayout) null else loadLogoBitmap(context, settings.logoUri)
         val qrBitmap = if (config.showQrCode) {
             QrAndShareHelper.generateUpiQrBitmap(
                 upiId = settings.upiId,
@@ -49,8 +43,20 @@ object PdfInvoiceGenerator {
             )
         } else null
 
-        if (template == InvoiceTemplateType.COMPACT_THERMAL || paper.isThermalRoll) {
-            drawThermalReceipt(canvas, pageWidth, pageHeight, invoice, items, settings, config, qrBitmap)
+        val pageHeight = if (isThermalLayout) {
+            val measuredEnd = drawThermalReceipt(null, pageWidth, invoice, items, settings, config, qrBitmap)
+            (measuredEnd + 14f).toInt().coerceAtLeast(140)
+        } else {
+            effectivePaper.heightPt
+        }
+
+        val doc = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+        val page = doc.startPage(pageInfo)
+        val canvas = page.canvas
+
+        if (isThermalLayout) {
+            drawThermalReceipt(canvas, pageWidth, invoice, items, settings, config, qrBitmap)
         } else {
             drawStandardSheet(canvas, pageWidth, pageHeight, template, invoice, items, settings, config, logoBitmap, qrBitmap)
         }
@@ -423,8 +429,9 @@ object PdfInvoiceGenerator {
             drawSumLine("Balance Due", Formatters.formatCurrency(invoice.dueAmount, settings.currencySymbol, true))
         }
 
-        // Bottom Footer: QR, Terms, Stamp & Signature
-        val footerY = (h - 118f * scale).coerceAtLeast(sy + 18f * scale)
+        // Bottom Footer: QR, Terms, Stamp & Signature (placed cleanly after summary without huge white gaps)
+        val maxFooterY = (h - 106f * scale).coerceAtLeast(sy + 18f * scale)
+        val footerY = (sy + 24f * scale).coerceAtMost(maxFooterY)
         if (qrBitmap != null && config.showQrCode) {
             val qrSize = 68f * scale
             canvas.drawBitmap(qrBitmap, null, RectF(margin, footerY, margin + qrSize, footerY + qrSize), null)
@@ -467,107 +474,187 @@ object PdfInvoiceGenerator {
 
         if (config.showFooter && settings.invoiceFooter.isNotBlank()) {
             val ftPaint = Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER }
-            canvas.drawText(settings.invoiceFooter, w / 2f, h - 18f * scale, ftPaint)
+            val footerTextY = (footerY + 94f * scale).coerceAtMost(h - 14f * scale)
+            canvas.drawText(settings.invoiceFooter, w / 2f, footerTextY, ftPaint)
         }
     }
 
+    private fun wrapTextToLines(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return emptyList()
+        val lines = mutableListOf<String>()
+        var remaining = clean
+        while (remaining.isNotEmpty()) {
+            val count = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+            if (count >= remaining.length) {
+                lines.add(remaining)
+                break
+            }
+            val slice = remaining.substring(0, count)
+            val spaceIdx = slice.lastIndexOf(' ')
+            val cut = if (spaceIdx > 2) spaceIdx else count
+            lines.add(remaining.substring(0, cut).trimEnd())
+            remaining = remaining.substring(cut).trimStart()
+        }
+        return lines
+    }
+
     private fun drawThermalReceipt(
-        canvas: Canvas,
+        canvas: Canvas?,
         w: Int,
-        h: Int,
         invoice: InvoiceEntity,
         items: List<InvoiceLineItem>,
         settings: ShopSettingsEntity,
         config: TemplateConfig,
         qrBitmap: Bitmap?
-    ) {
-        val tScale = (w / 226f).coerceIn(0.68f, 1.4f)
-        val dashCount = if (w < 190) 26 else 36
-        val dashes = "-".repeat(dashCount)
+    ): Float {
+        val isNarrow58 = w < 190
+        val pad = if (isNarrow58) 5f else 8f
+        val contentW = (w - pad * 2f).coerceAtLeast(100f)
 
-        canvas.drawColor(Color.WHITE)
-        val monoBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = 10f * tScale
+        canvas?.drawColor(Color.WHITE)
+
+        val shopTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (isNarrow58) 10.5f else 12.2f
+            color = Color.BLACK
+            textAlign = Paint.Align.CENTER
+        }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (isNarrow58) 7.8f else 8.8f
             color = Color.BLACK
         }
-        val mono = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-            textSize = 7.8f * tScale
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textSize = if (isNarrow58) 7.4f else 8.4f
             color = Color.BLACK
         }
-        val centerBold = Paint(monoBold).apply { textAlign = Paint.Align.CENTER }
-        val center = Paint(mono).apply { textAlign = Paint.Align.CENTER }
-        val rightBold = Paint(monoBold).apply { textSize = 8.5f * tScale; textAlign = Paint.Align.RIGHT }
+        val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textSize = if (isNarrow58) 6.9f else 7.8f
+            color = Color.BLACK
+        }
+        val centerSmall = Paint(smallPaint).apply { textAlign = Paint.Align.CENTER }
+        val centerBold = Paint(boldPaint).apply { textAlign = Paint.Align.CENTER }
+        val rightBody = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
+        val rightBold = Paint(boldPaint).apply { textAlign = Paint.Align.RIGHT }
+        val totalLeftPaint = Paint(boldPaint).apply { textSize = if (isNarrow58) 9.4f else 10.6f }
+        val totalRightPaint = Paint(totalLeftPaint).apply { textAlign = Paint.Align.RIGHT }
+        val dividerPaint = Paint().apply {
+            color = Color.BLACK
+            strokeWidth = 0.8f
+            pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
+        }
 
-        var y = 20f * tScale
-        val pad = 8f * tScale
-        canvas.drawText(settings.shopName.uppercase(), w / 2f, y, centerBold)
-        y += 12f * tScale
+        var y = 14f
+
+        wrapTextToLines(settings.shopName.uppercase(), shopTitlePaint, contentW).forEach { line ->
+            canvas?.drawText(line, w / 2f, y, shopTitlePaint)
+            y += if (isNarrow58) 11.5f else 13.5f
+        }
         if (config.showAddress && settings.address.isNotBlank()) {
-            canvas.drawText(settings.address.take(if (w < 190) 26 else 34), w / 2f, y, center)
-            y += 10f * tScale
-        }
-        if (config.showPhone && settings.phone.isNotBlank()) {
-            canvas.drawText("Ph: ${settings.phone}", w / 2f, y, center)
-            y += 10f * tScale
-        }
-        if (config.showGstin && settings.gstin.isNotBlank()) {
-            canvas.drawText("GSTIN: ${settings.gstin}", w / 2f, y, center)
-            y += 10f * tScale
-        }
-        canvas.drawText(dashes, w / 2f, y, center)
-        y += 11f * tScale
-        canvas.drawText("${invoice.invoiceNumber}  ${Formatters.formatDate(invoice.invoiceDateEpochMs)}", pad, y, mono)
-        y += 10f * tScale
-        canvas.drawText("Cust: ${invoice.customerName.take(if (w < 190) 18 else 24)}", pad, y, mono)
-        y += 10f * tScale
-        canvas.drawText(dashes, w / 2f, y, center)
-        y += 11f * tScale
-
-        items.forEach { item ->
-            canvas.drawText(item.productName.take(if (w < 190) 20 else 26), pad, y, monoBold.apply { textSize = 8f * tScale })
-            y += 10f * tScale
-            canvas.drawText("${item.qty} x ${Formatters.formatCurrency(item.unitPrice, settings.currencySymbol)}", pad, y, mono)
-            canvas.drawText(Formatters.formatCurrency(item.lineTotal, settings.currencySymbol), w - pad, y, rightBold)
-            y += 10f * tScale
-            if (config.showImei && item.imeiNumbers.isNotEmpty()) {
-                canvas.drawText("IMEI:${item.imeiNumbers.first().take(if (w < 190) 18 else 24)}", pad, y, mono)
-                y += 9f * tScale
+            wrapTextToLines(settings.address, centerSmall, contentW).take(2).forEach { line ->
+                canvas?.drawText(line, w / 2f, y, centerSmall)
+                y += 9f
             }
         }
-
-        canvas.drawText(dashes, w / 2f, y, center)
-        y += 12f * tScale
-        canvas.drawText("Subtotal", pad, y, mono)
-        canvas.drawText(Formatters.formatCurrency(invoice.subtotal, settings.currencySymbol, true), w - pad, y, rightBold)
-        y += 11f * tScale
-        if (invoice.gstBill) {
-            canvas.drawText("GST", pad, y, mono)
-            canvas.drawText(Formatters.formatCurrency(invoice.gstTotal, settings.currencySymbol, true), w - pad, y, rightBold)
-            y += 11f * tScale
+        if (config.showPhone && settings.phone.isNotBlank()) {
+            canvas?.drawText("Ph: ${settings.phone}", w / 2f, y, centerSmall)
+            y += 9f
         }
-        canvas.drawText("TOTAL", pad, y, monoBold.apply { textSize = 9.5f * tScale })
-        canvas.drawText(Formatters.formatCurrency(invoice.grandTotal, settings.currencySymbol, true), w - pad, y, rightBold.apply { textSize = 9.5f * tScale })
-        y += 12f * tScale
-        canvas.drawText("Paid (${invoice.paymentMethod})", pad, y, mono)
-        canvas.drawText(Formatters.formatCurrency(invoice.paidAmount, settings.currencySymbol, true), w - pad, y, rightBold)
-        y += 11f * tScale
+        if (config.showGstin && settings.gstin.isNotBlank()) {
+            canvas?.drawText("GSTIN: ${settings.gstin}", w / 2f, y, centerSmall)
+            y += 9f
+        }
+
+        y += 1f
+        canvas?.drawLine(pad, y, w - pad, y, dividerPaint)
+        y += 10f
+
+        canvas?.drawText(if (invoice.gstBill) "TAX INVOICE" else "CASH / RETAIL BILL", w / 2f, y, centerBold)
+        y += 10f
+        canvas?.drawText("No: ${invoice.invoiceNumber}", pad, y, boldPaint)
+        canvas?.drawText(Formatters.formatDate(invoice.invoiceDateEpochMs), w - pad, y, rightBody)
+        y += 10f
+        canvas?.drawText("Cust: ${invoice.customerName}", pad, y, bodyPaint)
+        y += 9.5f
+        if (config.showPhone && invoice.customerPhone.isNotBlank()) {
+            canvas?.drawText("Ph: ${invoice.customerPhone}", pad, y, smallPaint)
+            y += 9f
+        }
+
+        canvas?.drawLine(pad, y, w - pad, y, dividerPaint)
+        y += 10f
+
+        items.forEach { item ->
+            wrapTextToLines(item.productName, boldPaint, contentW).take(2).forEach { line ->
+                canvas?.drawText(line, pad, y, boldPaint)
+                y += 9.5f
+            }
+            val qtyLine = "${item.qty} x ${Formatters.formatCurrency(item.unitPrice, settings.currencySymbol)}"
+            canvas?.drawText(qtyLine, pad, y, smallPaint)
+            canvas?.drawText(Formatters.formatCurrency(item.lineTotal, settings.currencySymbol), w - pad, y, rightBold)
+            y += 9.5f
+            if (config.showImei && item.imeiNumbers.isNotEmpty()) {
+                wrapTextToLines("IMEI: ${item.imeiNumbers.joinToString(",")}", smallPaint, contentW).take(2).forEach { imeiLine ->
+                    canvas?.drawText(imeiLine, pad, y, smallPaint)
+                    y += 8.5f
+                }
+            }
+            if (config.showWarranty && item.warrantyMonths > 0) {
+                canvas?.drawText("Warranty: ${item.warrantyMonths}m", pad, y, smallPaint)
+                y += 8.5f
+            }
+            y += 1.5f
+        }
+
+        canvas?.drawLine(pad, y, w - pad, y, dividerPaint)
+        y += 10f
+
+        canvas?.drawText("Subtotal", pad, y, bodyPaint)
+        canvas?.drawText(Formatters.formatCurrency(invoice.subtotal, settings.currencySymbol, true), w - pad, y, rightBody)
+        y += 10f
+
+        val totalDisc = invoice.itemDiscountTotal + invoice.billDiscountAmount
+        if (config.showDiscount && totalDisc > 0.0) {
+            canvas?.drawText("Discount", pad, y, bodyPaint)
+            canvas?.drawText("-${Formatters.formatCurrency(totalDisc, settings.currencySymbol, true)}", w - pad, y, rightBody)
+            y += 10f
+        }
+        if (invoice.gstBill && invoice.gstTotal > 0.0) {
+            canvas?.drawText("GST (CGST+SGST)", pad, y, bodyPaint)
+            canvas?.drawText(Formatters.formatCurrency(invoice.gstTotal, settings.currencySymbol, true), w - pad, y, rightBody)
+            y += 10f
+        }
+
+        y += 1f
+        canvas?.drawLine(pad, y, w - pad, y, dividerPaint)
+        y += 12f
+        canvas?.drawText("TOTAL", pad, y, totalLeftPaint)
+        canvas?.drawText(Formatters.formatCurrency(invoice.grandTotal, settings.currencySymbol, true), w - pad, y, totalRightPaint)
+        y += 11f
+        canvas?.drawText("Paid (${invoice.paymentMethod})", pad, y, bodyPaint)
+        canvas?.drawText(Formatters.formatCurrency(invoice.paidAmount, settings.currencySymbol, true), w - pad, y, rightBold)
+        y += 10f
         if (invoice.dueAmount > 0.01) {
-            canvas.drawText("Balance Due", pad, y, mono)
-            canvas.drawText(Formatters.formatCurrency(invoice.dueAmount, settings.currencySymbol, true), w - pad, y, rightBold)
-            y += 11f * tScale
+            canvas?.drawText("Balance Due", pad, y, boldPaint)
+            canvas?.drawText(Formatters.formatCurrency(invoice.dueAmount, settings.currencySymbol, true), w - pad, y, rightBold)
+            y += 10f
         }
 
         if (qrBitmap != null && config.showQrCode) {
-            y += 8f * tScale
-            val qSize = 86f * tScale
-            canvas.drawBitmap(qrBitmap, null, RectF((w - qSize) / 2f, y, (w + qSize) / 2f, y + qSize), null)
-            y += qSize + 10f * tScale
+            y += 4f
+            val qSize = if (isNarrow58) 68f else 84f
+            canvas?.drawBitmap(qrBitmap, null, RectF((w - qSize) / 2f, y, (w + qSize) / 2f, y + qSize), null)
+            y += qSize + 9f
+            canvas?.drawText("Scan to Pay (UPI)", w / 2f, y, centerSmall)
+            y += 9f
         }
 
-        y += 6f * tScale
-        canvas.drawText("*** THANK YOU VISIT AGAIN ***", w / 2f, y, center)
+        y += 4f
+        canvas?.drawText("*** THANK YOU VISIT AGAIN ***", w / 2f, y, centerBold)
+        return y
     }
 
     fun generatePaymentReceiptPdf(
@@ -579,83 +666,122 @@ object PdfInvoiceGenerator {
     ): File {
         val paper = PaperFormat.fromKey(paperFormatKey)
         val w = paper.widthPt
-        val h = if (paper.isThermalRoll) 390 else paper.heightPt
-        val s = (w / 420f).coerceIn(0.45f, 1.45f)
+        val h = if (paper.isThermalRoll) {
+            val measured = renderPaymentReceipt(null, w, paper, payment, customer, settings)
+            (measured + 14f).toInt().coerceAtLeast(130)
+        } else {
+            paper.heightPt
+        }
 
         val doc = PdfDocument()
         val page = doc.startPage(PdfDocument.PageInfo.Builder(w, h, 1).create())
-        val c = page.canvas
-        c.drawColor(Color.WHITE)
-
-        val accent = android.graphics.Color.parseColor(settings.accentColorHex.ifBlank { "#1565C0" })
-        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (paper.isThermalRoll) Color.BLACK else accent
-            typeface = Typeface.create(if (paper.isThermalRoll) Typeface.MONOSPACE else Typeface.SANS_SERIF, Typeface.BOLD)
-            textSize = 15f * s
-            textAlign = Paint.Align.CENTER
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1E293B")
-            typeface = Typeface.create(if (paper.isThermalRoll) Typeface.MONOSPACE else Typeface.SANS_SERIF, Typeface.NORMAL)
-            textSize = 10f * s
-        }
-        val boldPaint = Paint(bodyPaint).apply {
-            typeface = Typeface.create(if (paper.isThermalRoll) Typeface.MONOSPACE else Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val mutedCenter = Paint(bodyPaint).apply {
-            color = Color.parseColor("#64748B")
-            textSize = 8.5f * s
-            textAlign = Paint.Align.CENTER
-        }
-
-        val pad = 20f * s
-        var y = 32f * s
-        c.drawText(settings.shopName.uppercase(), w / 2f, y, headerPaint)
-        y += 14f * s
-        if (settings.phone.isNotBlank()) {
-            c.drawText("Ph: ${settings.phone}", w / 2f, y, mutedCenter)
-            y += 12f * s
-        }
-        c.drawText("PAYMENT RECEIPT (${paper.shortLabel})", w / 2f, y + 6f * s, boldPaint.apply { textAlign = Paint.Align.CENTER })
-        boldPaint.textAlign = Paint.Align.LEFT
-        y += 22f * s
-
-        val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f * s }
-        c.drawLine(pad, y, w - pad, y, linePaint)
-        y += 18f * s
-
-        fun drawRow(label: String, value: String) {
-            c.drawText(label, pad, y, bodyPaint)
-            val rightP = Paint(boldPaint).apply { textAlign = Paint.Align.RIGHT }
-            c.drawText(value, w - pad, y, rightP)
-            y += 18f * s
-        }
-
-        drawRow("Receipt ID", payment.id.takeLast(8).uppercase())
-        drawRow("Date", Formatters.formatDateTime(payment.paidAtEpochMs))
-        drawRow("Received From", customer.name.take(24))
-        if (customer.phone.isNotBlank()) drawRow("Phone", customer.phone)
-        drawRow("Payment Mode", payment.paymentMethod)
-        if (payment.note.isNotBlank()) drawRow("Note", payment.note.take(24))
-
-        y += 6f * s
-        val boxPaint = Paint().apply { color = Color.argb(24, Color.red(accent), Color.green(accent), Color.blue(accent)) }
-        c.drawRoundRect(pad, y, w - pad, y + 34f * s, 6f * s, 6f * s, boxPaint)
-        val amtPaint = Paint(headerPaint).apply { textAlign = Paint.Align.CENTER; textSize = 15f * s }
-        c.drawText("PAID: ${Formatters.formatCurrency(payment.amount, settings.currencySymbol, true)}", w / 2f, y + 22f * s, amtPaint)
-        y += 48f * s
-
-        drawRow("Remaining Customer Balance", Formatters.formatCurrency(customer.pendingDues, settings.currencySymbol, true))
-
-        y += 18f * s
-        c.drawText("Thank you for your payment!", w / 2f, y, mutedCenter)
-
+        renderPaymentReceipt(page.canvas, w, paper, payment, customer, settings)
         doc.finishPage(page)
+
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, "PaymentReceipt_${payment.id}_${paper.key}.pdf")
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
         return file
+    }
+
+    private fun renderPaymentReceipt(
+        c: Canvas?,
+        w: Int,
+        paper: PaperFormat,
+        payment: com.example.data.local.CustomerPaymentEntity,
+        customer: com.example.data.local.CustomerEntity,
+        settings: ShopSettingsEntity
+    ): Float {
+        val isThermal = paper.isThermalRoll
+        val isNarrow58 = w < 190
+        val s = if (isThermal) {
+            if (isNarrow58) 0.78f else 0.92f
+        } else {
+            (w / 420f).coerceIn(0.68f, 1.45f)
+        }
+
+        c?.drawColor(Color.WHITE)
+
+        val accent = android.graphics.Color.parseColor(settings.accentColorHex.ifBlank { "#1565C0" })
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isThermal) Color.BLACK else accent
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (isNarrow58) 10.5f else 14.5f * s
+            textAlign = Paint.Align.CENTER
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isThermal) Color.BLACK else Color.parseColor("#1E293B")
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textSize = if (isNarrow58) 7.6f else 10f * s
+        }
+        val boldPaint = Paint(bodyPaint).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val mutedCenter = Paint(bodyPaint).apply {
+            color = if (isThermal) Color.BLACK else Color.parseColor("#64748B")
+            textSize = if (isNarrow58) 7.0f else 8.5f * s
+            textAlign = Paint.Align.CENTER
+        }
+
+        val pad = if (isNarrow58) 6f else 20f * s
+        var y = if (isThermal) 14f else 32f * s
+        c?.drawText(settings.shopName.uppercase(), w / 2f, y, headerPaint)
+        y += 12f * s
+        if (settings.phone.isNotBlank()) {
+            c?.drawText("Ph: ${settings.phone}", w / 2f, y, mutedCenter)
+            y += 11f * s
+        }
+        val subCenter = Paint(boldPaint).apply { textAlign = Paint.Align.CENTER }
+        c?.drawText("PAYMENT RECEIPT (${paper.shortLabel})", w / 2f, y + 4f * s, subCenter)
+        y += 16f * s
+
+        val linePaint = Paint().apply {
+            color = if (isThermal) Color.BLACK else Color.parseColor("#CBD5E1")
+            strokeWidth = 0.8f
+        }
+        c?.drawLine(pad, y, w - pad, y, linePaint)
+        y += 13f * s
+
+        val rightP = Paint(boldPaint).apply { textAlign = Paint.Align.RIGHT }
+        fun drawRow(label: String, value: String) {
+            c?.drawText(label, pad, y, bodyPaint)
+            c?.drawText(value, w - pad, y, rightP)
+            y += if (isThermal) 12f else 18f * s
+        }
+
+        drawRow("Receipt ID", payment.id.takeLast(8).uppercase())
+        drawRow("Date", Formatters.formatDateTime(payment.paidAtEpochMs))
+        drawRow("Customer", customer.name.take(if (isNarrow58) 18 else 24))
+        if (customer.phone.isNotBlank()) drawRow("Phone", customer.phone)
+        drawRow("Method", payment.paymentMethod)
+        if (payment.note.isNotBlank()) drawRow("Note", payment.note.take(if (isNarrow58) 18 else 24))
+
+        y += 4f * s
+        val boxH = if (isNarrow58) 22f else 32f * s
+        if (isThermal) {
+            val strokeBox = Paint().apply {
+                color = Color.BLACK
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+            }
+            c?.drawRect(pad, y, w - pad, y + boxH, strokeBox)
+        } else {
+            val boxPaint = Paint().apply { color = Color.argb(24, Color.red(accent), Color.green(accent), Color.blue(accent)) }
+            c?.drawRoundRect(pad, y, w - pad, y + boxH, 6f * s, 6f * s, boxPaint)
+        }
+        val amtPaint = Paint(headerPaint).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = if (isNarrow58) 10f else 14f * s
+        }
+        c?.drawText("PAID: ${Formatters.formatCurrency(payment.amount, settings.currencySymbol, true)}", w / 2f, y + boxH * 0.68f, amtPaint)
+        y += boxH + 14f * s
+
+        drawRow("Balance Due", Formatters.formatCurrency(customer.pendingDues, settings.currencySymbol, true))
+
+        y += 6f * s
+        c?.drawText("Thank you for your payment!", w / 2f, y, mutedCenter)
+        return y
     }
 
     private fun loadLogoBitmap(context: Context, logoUri: String?): Bitmap? {

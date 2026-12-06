@@ -1,9 +1,12 @@
 package com.example.templates
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -13,6 +16,7 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -52,9 +56,69 @@ object QrAndShareHelper {
         }.getOrNull()
     }
 
-    fun printPdfFile(context: Context, pdfFile: File, jobName: String) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+    private tailrec fun findActivity(context: Context): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> findActivity(context.baseContext)
+        else -> null
+    }
+
+    private fun countPdfPages(pdfFile: File): Int = runCatching {
+        ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer -> renderer.pageCount.coerceAtLeast(1) }
+        }
+    }.getOrDefault(1)
+
+    private fun resolveEffectiveFormat(
+        newAttributes: PrintAttributes?,
+        preferredFormat: PaperFormat
+    ): PaperFormat {
+        val widthMils = newAttributes?.mediaSize?.widthMils ?: return preferredFormat
+        return when {
+            widthMils in 900..2650 -> PaperFormat.THERMAL_58MM
+            widthMils in 2651..3550 -> PaperFormat.THERMAL_80MM
+            else -> preferredFormat
+        }
+    }
+
+    private fun buildDefaultPrintAttributes(format: PaperFormat): PrintAttributes {
+        val mediaSize = when (format) {
+            PaperFormat.THERMAL_58MM -> PrintAttributes.MediaSize("AR_POS_58MM", "58mm Thermal", 2283, 6500)
+            PaperFormat.THERMAL_80MM -> PrintAttributes.MediaSize("AR_POS_80MM", "80mm Thermal", 3150, 8000)
+            PaperFormat.MINI_4X6 -> PrintAttributes.MediaSize.NA_INDEX_4X6
+            PaperFormat.A5 -> PrintAttributes.MediaSize.ISO_A5
+            PaperFormat.LETTER -> PrintAttributes.MediaSize.NA_LETTER
+            PaperFormat.A4 -> PrintAttributes.MediaSize.ISO_A4
+        }
+        val colorMode = if (format.isThermalRoll) {
+            PrintAttributes.COLOR_MODE_MONOCHROME
+        } else {
+            PrintAttributes.COLOR_MODE_COLOR
+        }
+        return PrintAttributes.Builder()
+            .setMediaSize(mediaSize)
+            .setColorMode(colorMode)
+            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+            .build()
+    }
+
+    fun printAdaptivePdf(
+        context: Context,
+        jobName: String,
+        preferredFormat: PaperFormat,
+        generatePdfForFormat: (PaperFormat) -> File
+    ) {
+        val hostContext = findActivity(context) ?: context
+        val printManager = hostContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        if (printManager == null) {
+            Toast.makeText(context, "Print service unavailable on this device", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val adapter = object : PrintDocumentAdapter() {
+            private var currentFormat: PaperFormat? = null
+            private var currentPdfFile: File? = null
+            private var currentPageCount: Int = 1
+
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
                 newAttributes: PrintAttributes?,
@@ -66,11 +130,27 @@ object QrAndShareHelper {
                     callback?.onLayoutCancelled()
                     return
                 }
-                val info = PrintDocumentInfo.Builder(pdfFile.name)
-                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
-                    .build()
-                callback?.onLayoutFinished(info, true)
+                val effectiveFormat = resolveEffectiveFormat(newAttributes, preferredFormat)
+                val changed = currentPdfFile == null || currentFormat != effectiveFormat || oldAttributes != newAttributes
+                try {
+                    val file = if (currentPdfFile != null && currentFormat == effectiveFormat && currentPdfFile!!.exists()) {
+                        currentPdfFile!!
+                    } else {
+                        generatePdfForFormat(effectiveFormat)
+                    }
+                    val pageCount = countPdfPages(file)
+                    currentFormat = effectiveFormat
+                    currentPdfFile = file
+                    currentPageCount = pageCount
+
+                    val info = PrintDocumentInfo.Builder(file.name)
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(pageCount)
+                        .build()
+                    callback?.onLayoutFinished(info, changed)
+                } catch (e: Exception) {
+                    callback?.onLayoutFailed(e.localizedMessage ?: "Failed to prepare receipt for printing")
+                }
             }
 
             override fun onWrite(
@@ -79,23 +159,44 @@ object QrAndShareHelper {
                 cancellationSignal: CancellationSignal?,
                 callback: WriteResultCallback?
             ) {
-                if (destination == null) {
-                    callback?.onWriteFailed("Missing destination descriptor")
+                if (cancellationSignal?.isCanceled == true) {
+                    callback?.onWriteCancelled()
+                    return
+                }
+                val pdfFile = currentPdfFile
+                if (destination == null || pdfFile == null || !pdfFile.exists()) {
+                    callback?.onWriteFailed("Missing print file or destination")
                     return
                 }
                 try {
                     FileInputStream(pdfFile).use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->
                             input.copyTo(output)
+                            output.flush()
                         }
                     }
-                    callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    val maxPage = (currentPageCount - 1).coerceAtLeast(0)
+                    callback?.onWriteFinished(arrayOf(PageRange(0, maxPage)))
                 } catch (e: Exception) {
                     callback?.onWriteFailed(e.localizedMessage ?: "Print write error")
                 }
             }
         }
-        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+
+        try {
+            printManager.print(jobName, adapter, buildDefaultPrintAttributes(preferredFormat))
+        } catch (e: Exception) {
+            Toast.makeText(context, e.localizedMessage ?: "Unable to start print job", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun printPdfFile(
+        context: Context,
+        pdfFile: File,
+        jobName: String,
+        preferredFormat: PaperFormat = PaperFormat.A4
+    ) {
+        printAdaptivePdf(context, jobName, preferredFormat) { pdfFile }
     }
 
     fun shareFile(

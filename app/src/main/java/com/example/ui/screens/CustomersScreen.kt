@@ -516,8 +516,19 @@ private fun PaymentReceiptDialog(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            val pdf = PdfInvoiceGenerator.generatePaymentReceiptPdf(context, payment, customer, settings, selectedSize)
-                            QrAndShareHelper.printPdfFile(context, pdf, "PaymentReceipt_${payment.id}")
+                            QrAndShareHelper.printAdaptivePdf(
+                                context = context,
+                                jobName = "PaymentReceipt_${payment.id}",
+                                preferredFormat = paper
+                            ) { targetFormat ->
+                                PdfInvoiceGenerator.generatePaymentReceiptPdf(
+                                    context,
+                                    payment,
+                                    customer,
+                                    settings,
+                                    targetFormat.key
+                                )
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     ) {

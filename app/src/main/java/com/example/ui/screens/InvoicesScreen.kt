@@ -333,14 +333,25 @@ fun InvoiceDetailDialog(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val pdf = PdfInvoiceGenerator.generateInvoicePdf(
-                                        context,
-                                        invoice.copy(templateId = activeTemplateId),
-                                        settings,
-                                        activeTemplateId,
-                                        activeConfig
-                                    )
-                                    QrAndShareHelper.printPdfFile(context, pdf, "Invoice_${invoice.invoiceNumber}")
+                                    val selectedPaper = PaperFormat.fromKey(activePaperFormat)
+                                    QrAndShareHelper.printAdaptivePdf(
+                                        context = context,
+                                        jobName = "Invoice_${invoice.invoiceNumber}",
+                                        preferredFormat = selectedPaper
+                                    ) { targetFormat ->
+                                        val tplForPrint = if (targetFormat.isThermalRoll) {
+                                            InvoiceTemplateType.COMPACT_THERMAL.id
+                                        } else {
+                                            activeTemplateId
+                                        }
+                                        PdfInvoiceGenerator.generateInvoicePdf(
+                                            context = context,
+                                            invoice = invoice.copy(templateId = tplForPrint),
+                                            settings = settings,
+                                            templateId = tplForPrint,
+                                            config = activeConfig.copy(paperFormat = targetFormat.key)
+                                        )
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("print_invoice_button")
                             ) {
