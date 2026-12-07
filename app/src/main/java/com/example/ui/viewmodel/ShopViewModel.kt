@@ -481,8 +481,11 @@ class ShopViewModel(
             val subtotal = items.sumOf { it.unitPrice * it.qty }
             val itemDisc = items.sumOf { it.discountAmount }
             val afterItemDisc = (subtotal - itemDisc).coerceAtLeast(0.0)
-            val pctDisc = if (billDiscountPercent > 0.0) afterItemDisc * (billDiscountPercent / 100.0) else 0.0
-            val totalBillDisc = (billDiscountAmount + pctDisc).coerceAtMost(afterItemDisc)
+            val totalBillDisc = if (billDiscountPercent > 0.0) {
+                (afterItemDisc * (billDiscountPercent.coerceIn(0.0, 100.0) / 100.0)).coerceAtMost(afterItemDisc)
+            } else {
+                billDiscountAmount.coerceIn(0.0, afterItemDisc)
+            }
             val taxableBase = (afterItemDisc - totalBillDisc).coerceAtLeast(0.0)
 
             val rawGst = if (gstBill) items.sumOf { it.gstAmount } else 0.0
@@ -556,8 +559,11 @@ class ShopViewModel(
             val subtotal = items.sumOf { it.unitPrice * it.qty }
             val itemDisc = items.sumOf { it.discountAmount }
             val afterItemDisc = (subtotal - itemDisc).coerceAtLeast(0.0)
-            val pctDisc = if (billDiscountPercent > 0.0) afterItemDisc * (billDiscountPercent / 100.0) else 0.0
-            val totalBillDisc = (billDiscountAmount + pctDisc).coerceAtMost(afterItemDisc)
+            val totalBillDisc = if (billDiscountPercent > 0.0) {
+                (afterItemDisc * (billDiscountPercent.coerceIn(0.0, 100.0) / 100.0)).coerceAtMost(afterItemDisc)
+            } else {
+                billDiscountAmount.coerceIn(0.0, afterItemDisc)
+            }
             val taxableBase = (afterItemDisc - totalBillDisc).coerceAtLeast(0.0)
 
             val rawGst = if (gstBill) items.sumOf { it.gstAmount } else 0.0

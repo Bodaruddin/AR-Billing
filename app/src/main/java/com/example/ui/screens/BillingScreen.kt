@@ -778,9 +778,17 @@ fun BillingScreen(
     editingItemIndex?.let { idx ->
         val item = cartItems.getOrNull(idx)
         if (item != null) {
-            var priceStr by remember { mutableStateOf(item.unitPrice.toString()) }
-            var discStr by remember { mutableStateOf(if (item.discountAmount > 0) item.discountAmount.toString() else "") }
-            var discIsPct by remember { mutableStateOf(false) }
+            var priceStr by remember { mutableStateOf(formatEditableNumber(item.unitPrice)) }
+            var discIsPct by remember { mutableStateOf(item.discountPercent > 0.0) }
+            var discStr by remember {
+                mutableStateOf(
+                    when {
+                        item.discountPercent > 0.0 -> formatEditableNumber(item.discountPercent)
+                        item.discountAmount > 0.0 -> formatEditableNumber(item.discountAmount)
+                        else -> ""
+                    }
+                )
+            }
             var gstStr by remember { mutableStateOf(item.gstRate.toString()) }
             var manualImei by remember { mutableStateOf(item.imeiNumbers.joinToString(", ")) }
             val availableImeis = imeiUnits.filter {
