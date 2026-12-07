@@ -461,6 +461,9 @@ object ThermalBluetoothPrinter {
         }
     }
 
+    fun encodeBitmapAsEscPosRaster(source: Bitmap, targetWidthPx: Int): ByteArray =
+        bitmapToEscPosRaster(source, targetWidthPx)
+
     private fun bitmapToEscPosRaster(source: Bitmap, targetWidthPx: Int): ByteArray {
         val scaledWidth = (targetWidthPx / 8) * 8
         val scaleRatio = scaledWidth.toFloat() / source.width.toFloat().coerceAtLeast(1f)

@@ -10,10 +10,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,49 +32,117 @@ enum class SyncVisualStatus {
 data class SyncSummaryState(
     val status: SyncVisualStatus = SyncVisualStatus.LOCAL_ONLY,
     val lastSyncedEpochMs: Long? = null,
-    val lastErrorMessage: String? = null
+    val lastErrorMessage: String? = null,
+    val backendName: String = "Local"
 )
 
 class FirestoreSyncEngine(
     private val db: FirebaseFirestore?,
     private val dao: ShopDao,
     private val networkMonitor: NetworkMonitor,
-    private val auth: FirebaseAuth?
+    private val auth: FirebaseAuth?,
+    private val supabaseClient: SupabaseSyncClient? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
 
-    private val _syncState = MutableStateFlow(SyncSummaryState())
+    private val _syncState = MutableStateFlow(
+        SyncSummaryState(
+            backendName = if (supabaseClient != null && SupabaseConfig.isConfigured) "Supabase" else "Local"
+        )
+    )
     val syncState: StateFlow<SyncSummaryState> = _syncState.asStateFlow()
 
     private var activeUserId: String? = null
+    private var observeJob: Job? = null
+
+    private val useSupabase: Boolean
+        get() = supabaseClient != null && SupabaseConfig.isConfigured
+
+    private fun canUseFirebase(userId: String): Boolean {
+        val currentAuthUid = auth?.currentUser?.uid
+        return db != null && auth != null && !currentAuthUid.isNullOrBlank() && currentAuthUid == userId
+    }
+
+    private fun activeBackendLabel(userId: String): String = when {
+        useSupabase -> "Supabase"
+        canUseFirebase(userId) -> "Firebase"
+        else -> "Local"
+    }
 
     fun startObservingForUser(userId: String) {
         if (userId.isBlank()) return
         activeUserId = userId
-        scope.launch {
-            networkMonitor.isOnline.collect { online ->
-                val currentAuthUid = auth?.currentUser?.uid
+        observeJob?.cancel()
+        observeJob = scope.launch {
+            combine(networkMonitor.isOnline, SupabaseConfig.isConfiguredFlow) { online, _ ->
+                online
+            }.collect { online ->
+                val backend = activeBackendLabel(userId)
                 if (!online) {
-                    _syncState.value = _syncState.value.copy(status = SyncVisualStatus.OFFLINE)
-                } else if (db == null || auth == null || currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
-                    _syncState.value = _syncState.value.copy(status = SyncVisualStatus.LOCAL_ONLY, lastErrorMessage = null)
+                    _syncState.value = _syncState.value.copy(
+                        status = SyncVisualStatus.OFFLINE,
+                        backendName = backend
+                    )
+                } else if (!useSupabase && !canUseFirebase(userId)) {
+                    _syncState.value = _syncState.value.copy(
+                        status = SyncVisualStatus.LOCAL_ONLY,
+                        backendName = "Local",
+                        lastErrorMessage = null
+                    )
                 } else {
+                    // Re-queue any previously failed items automatically when connection returns
+                    dao.retryFailedSyncItems(userId, System.currentTimeMillis())
                     syncAll(userId)
                 }
             }
         }
     }
 
+    suspend fun testAndConnectSupabase(userId: String, url: String, anonKey: String): Result<String> {
+        val supa = supabaseClient
+            ?: return Result.failure(IllegalStateException("Supabase client unavailable"))
+        val testRes = supa.testConnection(url, anonKey)
+        if (testRes.isSuccess) {
+            supa.saveConnection(url, anonKey)
+            if (userId.isNotBlank() && networkMonitor.isOnline.value) {
+                dao.retryFailedSyncItems(userId, System.currentTimeMillis())
+                syncAll(userId)
+            }
+        }
+        return testRes
+    }
+
+    fun disconnectSupabase(userId: String) {
+        supabaseClient?.disconnect()
+        if (!canUseFirebase(userId)) {
+            _syncState.value = SyncSummaryState(
+                status = if (networkMonitor.isOnline.value) SyncVisualStatus.LOCAL_ONLY else SyncVisualStatus.OFFLINE,
+                backendName = "Local"
+            )
+        }
+    }
+
+    fun hasSavedSupabaseCredentials(): Boolean = supabaseClient?.hasSavedCredentials() == true
+
+    fun currentSupabaseUrl(): String = supabaseClient?.currentUrl().orEmpty()
+
     fun triggerBackgroundSync(userId: String) {
         if (userId.isBlank()) return
-        val currentAuthUid = auth?.currentUser?.uid
+        val backend = activeBackendLabel(userId)
         if (!networkMonitor.isOnline.value) {
-            _syncState.value = _syncState.value.copy(status = SyncVisualStatus.OFFLINE)
+            _syncState.value = _syncState.value.copy(
+                status = SyncVisualStatus.OFFLINE,
+                backendName = backend
+            )
             return
         }
-        if (db == null || auth == null || currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
-            _syncState.value = _syncState.value.copy(status = SyncVisualStatus.LOCAL_ONLY, lastErrorMessage = null)
+        if (!useSupabase && !canUseFirebase(userId)) {
+            _syncState.value = _syncState.value.copy(
+                status = SyncVisualStatus.LOCAL_ONLY,
+                backendName = "Local",
+                lastErrorMessage = null
+            )
             return
         }
         scope.launch {
@@ -88,21 +158,35 @@ class FirestoreSyncEngine(
 
     suspend fun syncAll(userId: String): Result<Unit> = syncMutex.withLock {
         if (userId.isBlank()) return@withLock Result.failure(IllegalStateException("User ID blank"))
+
+        val supa = supabaseClient?.takeIf { SupabaseConfig.isConfigured }
+        if (supa != null) {
+            return@withLock syncWithSupabase(supa, userId)
+        }
+
         val firestore = db
         val currentAuthUid = auth?.currentUser?.uid
         if (firestore == null || auth == null || currentAuthUid.isNullOrBlank() || currentAuthUid != userId) {
             _syncState.value = _syncState.value.copy(
                 status = if (networkMonitor.isOnline.value) SyncVisualStatus.LOCAL_ONLY else SyncVisualStatus.OFFLINE,
+                backendName = "Local",
                 lastErrorMessage = null
             )
             return@withLock Result.success(Unit)
         }
         if (!networkMonitor.isOnline.value) {
-            _syncState.value = _syncState.value.copy(status = SyncVisualStatus.OFFLINE)
+            _syncState.value = _syncState.value.copy(
+                status = SyncVisualStatus.OFFLINE,
+                backendName = "Firebase"
+            )
             return@withLock Result.success(Unit)
         }
 
-        _syncState.value = _syncState.value.copy(status = SyncVisualStatus.SYNCING, lastErrorMessage = null)
+        _syncState.value = _syncState.value.copy(
+            status = SyncVisualStatus.SYNCING,
+            backendName = "Firebase",
+            lastErrorMessage = null
+        )
 
         return try {
             val pendingItems = dao.getPendingSyncItems(userId)
@@ -152,14 +236,16 @@ class FirestoreSyncEngine(
                 _syncState.value = SyncSummaryState(
                     status = SyncVisualStatus.SYNC_ERROR,
                     lastSyncedEpochMs = _syncState.value.lastSyncedEpochMs,
-                    lastErrorMessage = firstError ?: remaining.firstOrNull { it.status == "FAILED" }?.lastError
+                    lastErrorMessage = firstError ?: remaining.firstOrNull { it.status == "FAILED" }?.lastError,
+                    backendName = "Firebase"
                 )
                 Result.failure(IllegalStateException(firstError ?: "Some items failed to sync"))
             } else {
                 _syncState.value = SyncSummaryState(
                     status = if (networkMonitor.isOnline.value) SyncVisualStatus.ONLINE_SYNCED else SyncVisualStatus.OFFLINE,
                     lastSyncedEpochMs = System.currentTimeMillis(),
-                    lastErrorMessage = null
+                    lastErrorMessage = null,
+                    backendName = "Firebase"
                 )
                 Result.success(Unit)
             }
@@ -169,7 +255,88 @@ class FirestoreSyncEngine(
             Log.w(TAG, "Sync failed: ${e.message}", e)
             _syncState.value = _syncState.value.copy(
                 status = if (networkMonitor.isOnline.value) SyncVisualStatus.SYNC_ERROR else SyncVisualStatus.OFFLINE,
+                backendName = "Firebase",
                 lastErrorMessage = e.localizedMessage ?: "Sync error"
+            )
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun syncWithSupabase(supa: SupabaseSyncClient, userId: String): Result<Unit> {
+        if (!networkMonitor.isOnline.value) {
+            _syncState.value = _syncState.value.copy(
+                status = SyncVisualStatus.OFFLINE,
+                backendName = "Supabase"
+            )
+            return Result.success(Unit)
+        }
+
+        _syncState.value = _syncState.value.copy(
+            status = SyncVisualStatus.SYNCING,
+            backendName = "Supabase",
+            lastErrorMessage = null
+        )
+
+        return try {
+            supa.ensureInitialBackfillQueued(userId)
+            val pendingItems = dao.getPendingSyncItems(userId)
+            var firstError: String? = null
+
+            for (item in pendingItems) {
+                try {
+                    if (item.operation == "DELETE") {
+                        supa.deleteRecord(userId, item.collectionName, item.documentId)
+                    } else {
+                        supa.upsertRecord(userId, item.collectionName, item.documentId)
+                    }
+                    dao.removeSyncItem(item.key)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: "Supabase sync failed"
+                    if (firstError == null) firstError = msg
+                    dao.enqueueSyncItem(
+                        item.copy(
+                            status = "FAILED",
+                            retryCount = item.retryCount + 1,
+                            lastError = msg,
+                            updatedAtEpochMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+
+            if (firstError == null) {
+                supa.pullAll(userId)
+            }
+
+            val remaining = dao.getAllSyncItems(userId)
+            if (remaining.any { it.status == "FAILED" } || firstError != null) {
+                _syncState.value = SyncSummaryState(
+                    status = if (networkMonitor.isOnline.value) SyncVisualStatus.SYNC_ERROR else SyncVisualStatus.OFFLINE,
+                    lastSyncedEpochMs = _syncState.value.lastSyncedEpochMs,
+                    lastErrorMessage = firstError ?: remaining.firstOrNull { it.status == "FAILED" }?.lastError,
+                    backendName = "Supabase"
+                )
+                Result.failure(IllegalStateException(firstError ?: "Some items failed to sync to Supabase"))
+            } else {
+                supa.markInitialBackfillComplete(userId)
+                _syncState.value = SyncSummaryState(
+                    status = if (networkMonitor.isOnline.value) SyncVisualStatus.ONLINE_SYNCED else SyncVisualStatus.OFFLINE,
+                    lastSyncedEpochMs = System.currentTimeMillis(),
+                    lastErrorMessage = null,
+                    backendName = "Supabase"
+                )
+                Result.success(Unit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Supabase sync failed: ${e.message}", e)
+            _syncState.value = _syncState.value.copy(
+                status = if (networkMonitor.isOnline.value) SyncVisualStatus.SYNC_ERROR else SyncVisualStatus.OFFLINE,
+                backendName = "Supabase",
+                lastErrorMessage = e.localizedMessage ?: "Supabase sync error"
             )
             Result.failure(e)
         }

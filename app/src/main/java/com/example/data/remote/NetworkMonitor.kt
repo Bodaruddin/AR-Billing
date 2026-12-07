@@ -8,41 +8,26 @@ import android.net.NetworkRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.stateIn
 
 class NetworkMonitor(context: Context) {
     private val appContext = context.applicationContext
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    private val _systemOnline = MutableStateFlow(checkCurrentlyOnline())
-    val systemOnline: StateFlow<Boolean> = _systemOnline.asStateFlow()
-
-    private val _manualOfflineOverride = MutableStateFlow(false)
-    val manualOfflineOverride: StateFlow<Boolean> = _manualOfflineOverride.asStateFlow()
-
-    val isOnline: StateFlow<Boolean> = combine(_systemOnline, _manualOfflineOverride) { sys, forcedOffline ->
-        sys && !forcedOffline
-    }.stateIn(scope, SharingStarted.Eagerly, checkCurrentlyOnline())
+    private val _isOnline = MutableStateFlow(checkCurrentlyOnline())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _systemOnline.value = checkCurrentlyOnline()
+            _isOnline.value = checkCurrentlyOnline()
         }
 
         override fun onLost(network: Network) {
-            _systemOnline.value = checkCurrentlyOnline()
+            _isOnline.value = checkCurrentlyOnline(excludedNetwork = network)
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            _systemOnline.value = checkCurrentlyOnline()
+            _isOnline.value = checkCurrentlyOnline()
         }
     }
 
@@ -53,20 +38,29 @@ class NetworkMonitor(context: Context) {
                 .build()
             connectivityManager.registerNetworkCallback(request, callback)
         } catch (_: Exception) {
-            _systemOnline.value = checkCurrentlyOnline()
+            _isOnline.value = checkCurrentlyOnline()
         }
     }
 
-    fun setManualOfflineOverride(offline: Boolean) {
-        _manualOfflineOverride.value = offline
-    }
-
-    private fun checkCurrentlyOnline(): Boolean {
+    private fun checkCurrentlyOnline(excludedNetwork: Network? = null): Boolean {
         return try {
-            val active = connectivityManager.activeNetwork ?: return false
-            val caps = connectivityManager.getNetworkCapabilities(active) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            val active = connectivityManager.activeNetwork
+            if (active != null && active != excludedNetwork) {
+                val caps = connectivityManager.getNetworkCapabilities(active)
+                if (caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                ) {
+                    return true
+                }
+            }
+            @Suppress("DEPRECATION")
+            connectivityManager.allNetworks.any { net ->
+                if (net == excludedNetwork) return@any false
+                val caps = connectivityManager.getNetworkCapabilities(net) ?: return@any false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }
         } catch (_: Exception) {
             false
         }

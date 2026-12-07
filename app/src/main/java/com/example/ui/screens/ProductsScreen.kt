@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -32,6 +33,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
 import com.example.data.local.*
+import com.example.templates.BarcodeLabelGenerator
+import com.example.ui.components.BarcodeLabelDialog
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
@@ -60,6 +63,7 @@ fun ProductsScreen(
     var showProductDialog by remember { mutableStateOf(false) }
     var refillTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var addImeiTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var barcodeTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var showSupplierDialog by remember { mutableStateOf(false) }
     var showPurchaseDialog by remember { mutableStateOf(false) }
     var purchaseIsReturn by remember { mutableStateOf(false) }
@@ -197,6 +201,13 @@ fun ProductsScreen(
                                                 color = SuccessGreen,
                                                 fontWeight = FontWeight.Medium
                                             )
+                                            if (prod.barcode.isNotBlank()) {
+                                                Text(
+                                                    "Barcode: ${prod.barcode}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                         Surface(
                                             color = when {
@@ -220,20 +231,26 @@ fun ProductsScreen(
                                         }
                                     }
                                     Spacer(Modifier.height(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         OutlinedButton(onClick = { refillTarget = prod }, modifier = Modifier.weight(1f)) {
-                                            Text("+ Stock", fontSize = 12.sp)
+                                            Text("+ Stock", fontSize = 11.5.sp, maxLines = 1)
                                         }
                                         OutlinedButton(onClick = { addImeiTarget = prod }, modifier = Modifier.weight(1f)) {
-                                            Text("+ IMEI", fontSize = 12.sp)
+                                            Text("+ IMEI", fontSize = 11.5.sp, maxLines = 1)
                                         }
                                         OutlinedButton(
                                             onClick = {
                                                 editingProduct = prod
                                                 showProductDialog = true
                                             },
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Edit", fontSize = 12.sp) }
+                                            modifier = Modifier.weight(0.9f)
+                                        ) { Text("Edit", fontSize = 11.5.sp, maxLines = 1) }
+                                        FilledTonalIconButton(
+                                            onClick = { barcodeTarget = prod },
+                                            modifier = Modifier.testTag("product_barcode_label_${prod.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.QrCode2, contentDescription = "Generate and print barcode")
+                                        }
                                         IconButton(onClick = { onDeleteProduct(prod.id) }) {
                                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete product", tint = DangerRed)
                                         }
@@ -427,14 +444,34 @@ fun ProductsScreen(
     }
 
     if (showProductDialog) {
+        val knownCategories = remember(products) {
+            (listOf("Smartphones", "Accessories", "Audio", "Chargers", "Smartwatches", "Tablets") +
+                products.map { it.category.trim() }.filter { it.isNotBlank() })
+                .distinct()
+        }
         ProductEditorDialog(
             existing = editingProduct,
+            knownCategories = knownCategories,
             suppliers = suppliers,
+            settings = settings,
             onDismiss = { showProductDialog = false },
             onSave = { prod, imeis, serial ->
                 onSaveProduct(prod, imeis, serial)
                 showProductDialog = false
             }
+        )
+    }
+
+    barcodeTarget?.let { target ->
+        BarcodeLabelDialog(
+            product = target,
+            settings = settings,
+            onSaveBarcode = { newCode ->
+                val updated = target.copy(barcode = newCode)
+                onSaveProduct(updated, emptyList(), "")
+                barcodeTarget = updated
+            },
+            onDismiss = { barcodeTarget = null }
         )
     }
 
@@ -605,17 +642,21 @@ fun ProductsScreen(
 @Composable
 private fun ProductEditorDialog(
     existing: ProductEntity?,
+    knownCategories: List<String>,
     suppliers: List<SupplierEntity>,
+    settings: ShopSettingsEntity,
     onDismiss: () -> Unit,
     onSave: (ProductEntity, List<String>, String) -> Unit
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var brand by remember { mutableStateOf(existing?.brand ?: "") }
     var model by remember { mutableStateOf(existing?.model ?: "") }
-    var category by remember { mutableStateOf(existing?.category ?: "Smartphones") }
-    var sku by remember { mutableStateOf(existing?.sku ?: "") }
+    var category by remember { mutableStateOf(existing?.category?.ifBlank { "Smartphones" } ?: "Smartphones") }
+    var categoryList by remember(knownCategories, existing?.category) {
+        mutableStateOf((knownCategories + listOfNotNull(existing?.category?.takeIf { it.isNotBlank() })).distinct())
+    }
+    var categorySearch by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf(existing?.barcode ?: "") }
-    var hsnCode by remember { mutableStateOf(existing?.hsnCode ?: "8517") }
     var purchasePrice by remember { mutableStateOf(existing?.purchasePrice?.toString() ?: "") }
     var sellingPrice by remember { mutableStateOf(existing?.sellingPrice?.toString() ?: "") }
     var gstRate by remember { mutableStateOf(existing?.gstRate?.toString() ?: "18") }
@@ -626,6 +667,8 @@ private fun ProductEditorDialog(
     var imeiRaw by remember { mutableStateOf("") }
     var serialNum by remember { mutableStateOf("") }
     var showBarcodeScan by remember { mutableStateOf(false) }
+    var showBarcodePrintDialog by remember { mutableStateOf(false) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) imageUri = uri.toString()
@@ -649,20 +692,116 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Model") }, modifier = Modifier.weight(1f))
                 }
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Smartphones", "Accessories", "Audio", "Chargers", "Smartwatches", "Tablets").forEach { cat ->
-                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Category", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { showAddCategoryDialog = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("add_category_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add Category", fontSize = 12.sp)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = categorySearch,
+                    onValueChange = { categorySearch = it },
+                    placeholder = { Text("Search category...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search category", modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (categorySearch.isNotEmpty()) {
+                            IconButton(onClick = { categorySearch = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear category search", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("category_search_input")
+                )
+                val filteredCategories = remember(categoryList, categorySearch) {
+                    val q = categorySearch.trim()
+                    if (q.isEmpty()) categoryList
+                    else categoryList.filter { it.contains(q, ignoreCase = true) }
+                }
+                val searchTrimmed = categorySearch.trim()
+                val hasExactSearchMatch = searchTrimmed.isNotEmpty() &&
+                    categoryList.any { it.equals(searchTrimmed, ignoreCase = true) }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    filteredCategories.forEach { cat ->
+                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+                    }
+                    if (searchTrimmed.isNotEmpty() && !hasExactSearchMatch) {
+                        AssistChip(
+                            onClick = {
+                                categoryList = categoryList + searchTrimmed
+                                category = searchTrimmed
+                                categorySearch = ""
+                            },
+                            label = { Text("+ Add \"$searchTrimmed\"") },
+                            modifier = Modifier.testTag("quick_add_searched_category_chip")
+                        )
+                    }
+                    AssistChip(
+                        onClick = { showAddCategoryDialog = true },
+                        label = { Text("+ New") },
+                        modifier = Modifier.testTag("add_category_chip")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true, modifier = Modifier.weight(1f))
                     IconButton(onClick = { showBarcodeScan = true }) {
                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan product barcode")
                     }
+                    FilledTonalIconButton(
+                        onClick = { barcode = BarcodeLabelGenerator.generateEan13Code() },
+                        modifier = Modifier.testTag("editor_generate_barcode_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = "Generate barcode")
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it }, label = { Text("HSN") }, modifier = Modifier.weight(1f))
+                if (barcode.isNotBlank()) {
+                    val barPreview = remember(barcode) {
+                        BarcodeLabelGenerator.generateBarcodeBitmap(barcode.trim(), 420, 84)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (barPreview != null) {
+                                    Image(
+                                        bitmap = barPreview.asImageBitmap(),
+                                        contentDescription = "Barcode preview",
+                                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                                        contentScale = ContentScale.FillWidth
+                                    )
+                                }
+                                Text(barcode, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = { showBarcodePrintDialog = true },
+                                modifier = Modifier.testTag("editor_print_barcode_button")
+                            ) {
+                                Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Print", fontSize = 11.5.sp)
+                            }
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = purchasePrice, onValueChange = { purchasePrice = it }, label = { Text("Purchase ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
@@ -689,10 +828,10 @@ private fun ProductEditorDialog(
                         name = name.trim(),
                         brand = brand.trim(),
                         model = model.trim(),
-                        category = category,
-                        sku = sku.trim(),
+                        category = category.trim().ifBlank { "Smartphones" },
+                        sku = existing?.sku ?: "",
                         barcode = barcode.trim(),
-                        hsnCode = hsnCode.trim(),
+                        hsnCode = existing?.hsnCode ?: "8517",
                         purchasePrice = (purchasePrice.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
                         sellingPrice = (sellingPrice.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
                         gstRate = (gstRate.toDoubleOrNull() ?: 18.0).coerceIn(0.0, 28.0),
@@ -720,6 +859,62 @@ private fun ProductEditorDialog(
             onScanned = {
                 barcode = it
                 showBarcodeScan = false
+            }
+        )
+    }
+
+    if (showBarcodePrintDialog) {
+        val draftProduct = (existing ?: ProductEntity()).copy(
+            name = name.trim().ifBlank { "New Product" },
+            brand = brand.trim(),
+            model = model.trim(),
+            barcode = barcode.trim(),
+            sellingPrice = (sellingPrice.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        )
+        BarcodeLabelDialog(
+            product = draftProduct,
+            settings = settings,
+            onSaveBarcode = { updatedCode -> barcode = updatedCode },
+            onDismiss = { showBarcodePrintDialog = false }
+        )
+    }
+
+    if (showAddCategoryDialog) {
+        var newCatInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddCategoryDialog = false },
+            title = { Text("Add Category") },
+            text = {
+                OutlinedTextField(
+                    value = newCatInput,
+                    onValueChange = { newCatInput = it },
+                    label = { Text("Category Name") },
+                    placeholder = { Text("e.g., Covers, Cables, Power Banks") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_category_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newCatInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val existingMatch = categoryList.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+                            if (existingMatch != null) {
+                                category = existingMatch
+                            } else {
+                                categoryList = categoryList + trimmed
+                                category = trimmed
+                            }
+                            showAddCategoryDialog = false
+                        }
+                    },
+                    enabled = newCatInput.isNotBlank(),
+                    modifier = Modifier.testTag("confirm_add_category_button")
+                ) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddCategoryDialog = false }) { Text("Cancel") }
             }
         )
     }

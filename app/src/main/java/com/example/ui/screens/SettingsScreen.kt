@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -22,12 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
@@ -35,6 +40,8 @@ import com.example.R
 import com.example.data.local.ShopSettingsEntity
 import com.example.data.local.StaffAccountEntity
 import com.example.data.local.SyncQueueEntity
+import com.example.data.remote.SUPABASE_SCHEMA_SQL
+import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.SyncSummaryState
 import com.example.data.remote.SyncVisualStatus
 import com.example.templates.InvoiceTemplateType
@@ -51,7 +58,10 @@ fun SettingsScreen(
     settings: ShopSettingsEntity,
     syncState: SyncSummaryState,
     syncQueue: List<SyncQueueEntity>,
-    manualOffline: Boolean,
+    isOnline: Boolean,
+    supabaseConfigured: Boolean,
+    currentSupabaseUrl: String,
+    hasSavedSupabase: Boolean,
     staffAccounts: List<StaffAccountEntity>,
     activeStaff: StaffAccountEntity?,
     userEmail: String?,
@@ -59,7 +69,8 @@ fun SettingsScreen(
     onOpenTemplatesStudio: () -> Unit,
     onSyncNow: () -> Unit,
     onRetryFailedSync: () -> Unit,
-    onToggleOfflineSimulation: (Boolean) -> Unit,
+    onConnectSupabase: (url: String, anonKey: String, onComplete: (Result<String>) -> Unit) -> Unit,
+    onDisconnectSupabase: () -> Unit,
     onSaveStaff: (StaffAccountEntity) -> Unit,
     onDeleteStaff: (String) -> Unit,
     onSelectActiveStaff: (StaffAccountEntity) -> Unit,
@@ -68,6 +79,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
     var shopName by remember(settings.shopName) { mutableStateOf(settings.shopName) }
@@ -85,6 +97,8 @@ fun SettingsScreen(
     var logoUri by remember(settings.logoUri) { mutableStateOf(settings.logoUri) }
 
     var showStaffDialog by remember { mutableStateOf(false) }
+    var showSupabaseSqlDialog by remember { mutableStateOf(false) }
+    var showConnectDbDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<StaffAccountEntity?>(null) }
     var pinVerifyTarget by remember { mutableStateOf<StaffAccountEntity?>(null) }
 
@@ -105,20 +119,27 @@ fun SettingsScreen(
         item {
             Text("Shop Settings & Sync", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                text = if (!userEmail.isNullOrBlank()) "Cloud Synced: $userEmail" else "Device Mode • No login required",
+                text = when {
+                    supabaseConfigured && !userEmail.isNullOrBlank() -> "Supabase Connected • $userEmail"
+                    supabaseConfigured -> "Supabase Database Connected • Auto Offline-First Sync"
+                    !userEmail.isNullOrBlank() -> "Cloud Synced: $userEmail"
+                    else -> "Local SQLite Active • Connect Database to sync"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        // 1. Online / Offline Sync Center
+        // 1. Online / Offline Auto-Sync & Database Connection Center
         item {
-            val (badgeColor, statusTitle) = when (syncState.status) {
-                SyncVisualStatus.ONLINE_SYNCED -> SuccessGreen to "Online & Cloud Synced"
-                SyncVisualStatus.LOCAL_ONLY -> Color(0xFF0D9488) to "Local Device Storage Active (Optional Cloud Backup)"
-                SyncVisualStatus.OFFLINE -> WarningAmber to "Offline Mode (Local SQLite Active)"
-                SyncVisualStatus.SYNCING -> MaterialTheme.colorScheme.primary to "Syncing with Cloud..."
-                SyncVisualStatus.SYNC_ERROR -> DangerRed to "Sync Error (Retrying Automatically)"
+            val activeBackend = if (supabaseConfigured) "Supabase" else syncState.backendName
+            val (badgeColor, statusTitle) = when {
+                !isOnline -> WarningAmber to "Auto Offline Mode — Saving Locally (Will sync when online)"
+                syncState.status == SyncVisualStatus.ONLINE_SYNCED -> SuccessGreen to "Auto Online — $activeBackend Synced"
+                syncState.status == SyncVisualStatus.SYNCING -> MaterialTheme.colorScheme.primary to "Syncing Offline Queue to $activeBackend..."
+                syncState.status == SyncVisualStatus.SYNC_ERROR -> DangerRed to "$activeBackend Sync Error (Auto-Retrying)"
+                supabaseConfigured -> SuccessGreen to "Auto Online — Supabase Connected"
+                else -> Color(0xFF0D9488) to "Local Database Active (Connect Supabase to Sync)"
             }
             val pendingCount = syncQueue.count { it.status == "PENDING" }
             val failedCount = syncQueue.count { it.status == "FAILED" }
@@ -137,7 +158,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Online & Offline Sync Center", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text("Database & Auto-Sync", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                             Text(statusTitle, color = badgeColor, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                             syncState.lastSyncedEpochMs?.let { ts ->
                                 Text("Last Synced: ${Formatters.formatDateTime(ts)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -157,20 +178,96 @@ fun SettingsScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Automatic Network Mode Status Banner (no manual toggle needed)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = (if (isOnline) SuccessGreen else WarningAmber).copy(alpha = 0.10f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Offline Mode Simulation", fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
-                            Text("Test local-only billing & queued auto-sync", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                                contentDescription = null,
+                                tint = if (isOnline) SuccessGreen else WarningAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isOnline) "Automatic Mode: Online" else "Automatic Mode: Offline",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    color = if (isOnline) SuccessGreen else WarningAmber
+                                )
+                                Text(
+                                    text = if (isOnline) {
+                                        "Saves locally and auto-syncs to Supabase in real time."
+                                    } else {
+                                        "Saves offline locally and auto-uploads when internet returns."
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        Switch(
-                            checked = manualOffline,
-                            onCheckedChange = onToggleOfflineSimulation,
-                            modifier = Modifier.testTag("offline_simulation_switch")
-                        )
+                    }
+
+                    // Connect / Manage Supabase Database Option
+                    Surface(
+                        onClick = { showConnectDbDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (supabaseConfigured) SuccessGreen.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("connect_database_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (supabaseConfigured) SuccessGreen else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (supabaseConfigured) Icons.Rounded.CloudDone else Icons.Rounded.AddLink,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (supabaseConfigured) "Supabase Database Connected" else "Connect Database",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                                Text(
+                                    text = if (supabaseConfigured) {
+                                        SupabaseConfig.displayHost().ifBlank { "Configured • Tap to update or disconnect" }
+                                    } else {
+                                        "Tap to enter Supabase Project URL & Publishable Key"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = if (supabaseConfigured) "Manage" else "Connect",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
 
                     if (!syncState.lastErrorMessage.isNullOrBlank()) {
@@ -184,15 +281,23 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Sync Now")
+                            Text(if (supabaseConfigured) "Sync Now" else "Sync")
                         }
-                        if (failedCount > 0) {
-                            OutlinedButton(
-                                onClick = onRetryFailedSync,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Retry Failed ($failedCount)")
-                            }
+                        OutlinedButton(
+                            onClick = { showSupabaseSqlDialog = true },
+                            modifier = Modifier.weight(1f).testTag("supabase_sql_button")
+                        ) {
+                            Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("SQL Setup")
+                        }
+                    }
+                    if (failedCount > 0) {
+                        OutlinedButton(
+                            onClick = onRetryFailedSync,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Retry Failed Items ($failedCount)")
                         }
                     }
                 }
@@ -460,6 +565,163 @@ fun SettingsScreen(
             onSave = { staff ->
                 onSaveStaff(staff)
                 showStaffDialog = false
+            }
+        )
+    }
+
+    if (showConnectDbDialog) {
+        var dbUrl by remember(currentSupabaseUrl) { mutableStateOf(currentSupabaseUrl) }
+        var dbKey by remember { mutableStateOf("") }
+        var showKey by remember { mutableStateOf(false) }
+        var isTesting by remember { mutableStateOf(false) }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isTesting) showConnectDbDialog = false },
+            title = { Text("Connect Supabase Database") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your Supabase Project URL and Publishable Key (sb_publishable_...) or Anon Key. Data saves locally offline and syncs automatically when online.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = dbUrl,
+                        onValueChange = { dbUrl = it; errorMsg = null },
+                        label = { Text("Supabase Project URL *") },
+                        placeholder = { Text("https://xxxxx.supabase.co") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("supabase_url_input")
+                    )
+                    OutlinedTextField(
+                        value = dbKey,
+                        onValueChange = { dbKey = it; errorMsg = null },
+                        label = { Text("Supabase Publishable / Anon Key *") },
+                        placeholder = { Text("sb_publishable_... or eyJ...") },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showKey) "Hide key" else "Show key"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("supabase_key_input")
+                    )
+                    if (!errorMsg.isNullOrBlank()) {
+                        Text(errorMsg!!, color = DangerRed, fontSize = 11.5.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { showSupabaseSqlDialog = true },
+                            enabled = !isTesting
+                        ) {
+                            Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("View SQL Script", fontSize = 12.sp)
+                        }
+                        if (hasSavedSupabase) {
+                            TextButton(
+                                onClick = {
+                                    onDisconnectSupabase()
+                                    showConnectDbDialog = false
+                                },
+                                enabled = !isTesting,
+                                colors = ButtonDefaults.textButtonColors(contentColor = DangerRed)
+                            ) {
+                                Text("Disconnect", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isTesting = true
+                        errorMsg = null
+                        onConnectSupabase(dbUrl, dbKey) { res ->
+                            isTesting = false
+                            if (res.isSuccess) {
+                                showConnectDbDialog = false
+                            } else {
+                                errorMsg = res.exceptionOrNull()?.localizedMessage ?: "Connection failed"
+                            }
+                        }
+                    },
+                    enabled = !isTesting && dbUrl.isNotBlank() && dbKey.isNotBlank(),
+                    modifier = Modifier.testTag("supabase_test_connect_button")
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Connecting...")
+                    } else {
+                        Text("Test & Connect")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConnectDbDialog = false }, enabled = !isTesting) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showSupabaseSqlDialog) {
+        AlertDialog(
+            onDismissRequest = { showSupabaseSqlDialog = false },
+            title = { Text("Supabase PostgreSQL Setup SQL") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Copy and run this SQL once in your Supabase Dashboard -> SQL Editor to create all 11 tables synced by AR Mobile Shop:",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                    ) {
+                        Text(
+                            text = SUPABASE_SCHEMA_SQL.trim(),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    clipboard.setText(AnnotatedString(SUPABASE_SCHEMA_SQL.trim()))
+                    showSupabaseSqlDialog = false
+                }) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy SQL")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSupabaseSqlDialog = false }) { Text("Close") }
             }
         )
     }

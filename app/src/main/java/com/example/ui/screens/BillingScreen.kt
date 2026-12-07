@@ -52,31 +52,97 @@ fun BillingScreen(
         onCreated: (InvoiceEntity) -> Unit
     ) -> Unit,
     onUpdateInvoiceTemplate: (InvoiceEntity, String) -> Unit = { _, _ -> },
-    onRecordInvoicePayment: (InvoiceEntity, Double, String) -> Unit = { _, _, _ -> }
+    onRecordInvoicePayment: (InvoiceEntity, Double, String) -> Unit = { _, _, _ -> },
+    editingInvoice: InvoiceEntity? = null,
+    onUpdateInvoice: (
+        existingInvoice: InvoiceEntity,
+        customer: CustomerEntity?,
+        walkInName: String,
+        walkInPhone: String,
+        items: List<InvoiceLineItem>,
+        gstBill: Boolean,
+        billDiscountAmount: Double,
+        billDiscountPercent: Double,
+        paidAmount: Double,
+        paymentMethod: String,
+        templateId: String,
+        notes: String,
+        terms: String,
+        onUpdated: (InvoiceEntity) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
 ) {
-    var selectedCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
-    var walkInName by remember { mutableStateOf("") }
-    var walkInPhone by remember { mutableStateOf("") }
+    val editKey = editingInvoice?.id ?: "new_bill"
+    var selectedCustomer by remember(editKey) {
+        mutableStateOf(editingInvoice?.let { inv -> customers.firstOrNull { it.id == inv.customerId } })
+    }
+    var walkInName by remember(editKey) {
+        mutableStateOf(
+            if (editingInvoice != null && editingInvoice.customerId.isBlank() && editingInvoice.customerName != "Walk-in Customer") {
+                editingInvoice.customerName
+            } else ""
+        )
+    }
+    var walkInPhone by remember(editKey) {
+        mutableStateOf(if (editingInvoice != null && editingInvoice.customerId.isBlank()) editingInvoice.customerPhone else "")
+    }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showQuickAddCustomer by remember { mutableStateOf(false) }
 
     var productQuery by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
-    var cartItems by remember { mutableStateOf<List<InvoiceLineItem>>(emptyList()) }
+    var cartItems by remember(editKey) {
+        mutableStateOf(
+            if (editingInvoice != null) LineItemJsonCodec.decodeInvoiceItems(editingInvoice.itemsJson) else emptyList()
+        )
+    }
 
-    var gstBill by remember(settings.gstEnabledByDefault) { mutableStateOf(settings.gstEnabledByDefault) }
-    var billDiscountInput by remember { mutableStateOf("") }
-    var billDiscountIsPercent by remember { mutableStateOf(false) }
+    var gstBill by remember(editKey, settings.gstEnabledByDefault) {
+        mutableStateOf(editingInvoice?.gstBill ?: settings.gstEnabledByDefault)
+    }
+    var billDiscountIsPercent by remember(editKey) {
+        mutableStateOf((editingInvoice?.billDiscountPercent ?: 0.0) > 0.0)
+    }
+    var billDiscountInput by remember(editKey) {
+        mutableStateOf(
+            when {
+                editingInvoice == null -> ""
+                editingInvoice.billDiscountPercent > 0.0 -> formatEditableNumber(editingInvoice.billDiscountPercent)
+                editingInvoice.billDiscountAmount > 0.0 -> formatEditableNumber(editingInvoice.billDiscountAmount)
+                else -> ""
+            }
+        )
+    }
 
-    var paymentMethod by remember(settings.defaultPaymentMethod) { mutableStateOf(settings.defaultPaymentMethod) }
-    var paymentMode by remember { mutableStateOf("FULL") } // FULL, PARTIAL, CREDIT
-    var partialPaidInput by remember { mutableStateOf("") }
-    var selectedTemplateId by remember(settings.defaultTemplateId, gstBill) {
-        mutableStateOf(if (gstBill) settings.gstTemplateId else settings.nonGstTemplateId)
+    var paymentMethod by remember(editKey, settings.defaultPaymentMethod) {
+        mutableStateOf(editingInvoice?.paymentMethod?.ifBlank { settings.defaultPaymentMethod } ?: settings.defaultPaymentMethod)
+    }
+    var paymentMode by remember(editKey) {
+        mutableStateOf(
+            when {
+                editingInvoice == null -> "FULL"
+                editingInvoice.paidAmount <= 0.01 && editingInvoice.grandTotal > 0.0 -> "CREDIT"
+                editingInvoice.dueAmount > 0.01 -> "PARTIAL"
+                else -> "FULL"
+            }
+        )
+    }
+    var partialPaidInput by remember(editKey) {
+        mutableStateOf(
+            if (editingInvoice != null && editingInvoice.dueAmount > 0.01 && editingInvoice.paidAmount > 0.0) {
+                formatEditableNumber(editingInvoice.paidAmount)
+            } else ""
+        )
+    }
+    var selectedTemplateId by remember(editKey, settings.defaultTemplateId) {
+        mutableStateOf(
+            editingInvoice?.templateId ?: if (gstBill) settings.gstTemplateId else settings.nonGstTemplateId
+        )
     }
     var selectedPaperFormat by remember(settings.paperFormat) { mutableStateOf(settings.paperFormat) }
-    var notes by remember { mutableStateOf("") }
-    var terms by remember(settings.termsAndConditions) { mutableStateOf(settings.termsAndConditions) }
+    var notes by remember(editKey) { mutableStateOf(editingInvoice?.notes ?: "") }
+    var terms by remember(editKey, settings.termsAndConditions) {
+        mutableStateOf(editingInvoice?.terms?.ifBlank { settings.termsAndConditions } ?: settings.termsAndConditions)
+    }
 
     var editingItemIndex by remember { mutableStateOf<Int?>(null) }
     var createdInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
@@ -86,7 +152,10 @@ fun BillingScreen(
         if (q.isEmpty()) products.take(6)
         else {
             val matchedByImeiIds = imeiUnits
-                .filter { it.status == "IN_STOCK" && (it.imei1.lowercase().contains(q) || it.imei2.lowercase().contains(q) || it.serialNumber.lowercase().contains(q)) }
+                .filter {
+                    (it.status == "IN_STOCK" || (editingInvoice != null && it.invoiceId == editingInvoice.id)) &&
+                        (it.imei1.lowercase().contains(q) || it.imei2.lowercase().contains(q) || it.serialNumber.lowercase().contains(q))
+                }
                 .map { it.productId }
                 .toSet()
             products.filter { p ->
@@ -170,9 +239,13 @@ fun BillingScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Create New Bill", fontWeight = FontWeight.Bold)
+                        Text(if (editingInvoice != null) "Edit Bill" else "Create New Bill", fontWeight = FontWeight.Bold)
                         Text(
-                            "Invoice #${settings.invoicePrefix}-${settings.nextInvoiceNumber}",
+                            if (editingInvoice != null) {
+                                "Invoice #${editingInvoice.invoiceNumber}"
+                            } else {
+                                "Invoice #${settings.invoicePrefix}-${settings.nextInvoiceNumber}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -187,7 +260,15 @@ fun BillingScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp)) {
                         Text("GST", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.width(4.dp))
-                        Switch(checked = gstBill, onCheckedChange = { gstBill = it })
+                        Switch(
+                            checked = gstBill,
+                            onCheckedChange = { newGst ->
+                                gstBill = newGst
+                                if (editingInvoice == null) {
+                                    selectedTemplateId = if (newGst) settings.gstTemplateId else settings.nonGstTemplateId
+                                }
+                            }
+                        )
                     }
                 }
             )
@@ -540,25 +621,45 @@ fun BillingScreen(
 
                         Button(
                             onClick = {
-                                onCreateInvoice(
-                                    selectedCustomer,
-                                    walkInName,
-                                    walkInPhone,
-                                    recalculatedCart,
-                                    gstBill,
-                                    clampedBillDisc,
-                                    billDiscPercent,
-                                    paidAmount,
-                                    paymentMethod,
-                                    selectedTemplateId,
-                                    notes,
-                                    terms
-                                ) { created ->
-                                    createdInvoice = created
-                                    cartItems = emptyList()
-                                    billDiscountInput = ""
-                                    partialPaidInput = ""
-                                    notes = ""
+                                if (editingInvoice != null) {
+                                    onUpdateInvoice(
+                                        editingInvoice,
+                                        selectedCustomer,
+                                        walkInName,
+                                        walkInPhone,
+                                        recalculatedCart,
+                                        gstBill,
+                                        clampedBillDisc,
+                                        billDiscPercent,
+                                        paidAmount,
+                                        paymentMethod,
+                                        selectedTemplateId,
+                                        notes,
+                                        terms
+                                    ) { updated ->
+                                        createdInvoice = updated
+                                    }
+                                } else {
+                                    onCreateInvoice(
+                                        selectedCustomer,
+                                        walkInName,
+                                        walkInPhone,
+                                        recalculatedCart,
+                                        gstBill,
+                                        clampedBillDisc,
+                                        billDiscPercent,
+                                        paidAmount,
+                                        paymentMethod,
+                                        selectedTemplateId,
+                                        notes,
+                                        terms
+                                    ) { created ->
+                                        createdInvoice = created
+                                        cartItems = emptyList()
+                                        billDiscountInput = ""
+                                        partialPaidInput = ""
+                                        notes = ""
+                                    }
                                 }
                             },
                             enabled = recalculatedCart.isNotEmpty(),
@@ -567,7 +668,10 @@ fun BillingScreen(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Generate Invoice & Update Stock", fontWeight = FontWeight.Bold)
+                            Text(
+                                if (editingInvoice != null) "Update Invoice & Stock" else "Generate Invoice & Update Stock",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -582,7 +686,8 @@ fun BillingScreen(
                 showScanner = false
                 val q = code.trim().lowercase()
                 val unitMatch = imeiUnits.firstOrNull {
-                    it.status == "IN_STOCK" && (it.imei1.lowercase() == q || it.imei2.lowercase() == q || it.serialNumber.lowercase() == q)
+                    (it.status == "IN_STOCK" || (editingInvoice != null && it.invoiceId == editingInvoice.id)) &&
+                        (it.imei1.lowercase() == q || it.imei2.lowercase() == q || it.serialNumber.lowercase() == q)
                 }
                 if (unitMatch != null) {
                     val prod = products.firstOrNull { it.id == unitMatch.productId }
@@ -678,7 +783,10 @@ fun BillingScreen(
             var discIsPct by remember { mutableStateOf(false) }
             var gstStr by remember { mutableStateOf(item.gstRate.toString()) }
             var manualImei by remember { mutableStateOf(item.imeiNumbers.joinToString(", ")) }
-            val availableImeis = imeiUnits.filter { it.productId == item.productId && it.status == "IN_STOCK" }
+            val availableImeis = imeiUnits.filter {
+                it.productId == item.productId &&
+                    (it.status == "IN_STOCK" || (editingInvoice != null && it.invoiceId == editingInvoice.id))
+            }
             var selectedUnitIds by remember { mutableStateOf(item.selectedImeiUnitIds) }
 
             AlertDialog(
@@ -757,7 +865,12 @@ fun BillingScreen(
             invoice = inv,
             settings = settings,
             initialPaperFormat = selectedPaperFormat,
-            onDismiss = { createdInvoice = null },
+            onDismiss = {
+                createdInvoice = null
+                if (editingInvoice != null) {
+                    onBack()
+                }
+            },
             onSwitchTemplate = { tpl ->
                 createdInvoice = inv.copy(templateId = tpl)
                 onUpdateInvoiceTemplate(inv, tpl)
@@ -771,6 +884,11 @@ fun BillingScreen(
             }
         )
     }
+}
+
+private fun formatEditableNumber(value: Double): String {
+    if (value <= 0.0) return ""
+    return if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
 }
 
 private fun recalculateLineItem(item: InvoiceLineItem, gstBill: Boolean): InvoiceLineItem {

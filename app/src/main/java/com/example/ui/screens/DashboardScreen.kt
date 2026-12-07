@@ -1,31 +1,46 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
@@ -38,6 +53,7 @@ import com.example.ui.viewmodel.ChartPoint
 import com.example.ui.viewmodel.DashboardMetrics
 import com.example.ui.viewmodel.SalesChartRange
 import com.example.util.Formatters
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
@@ -62,7 +78,9 @@ fun DashboardScreen(
     onOpenStaffSwitcher: () -> Unit,
     onQuickRefillStock: (ProductEntity, Int) -> Unit,
     onUpdateInvoiceTemplate: (InvoiceEntity, String) -> Unit,
-    onRecordInvoicePayment: (InvoiceEntity, Double, String) -> Unit
+    onRecordInvoicePayment: (InvoiceEntity, Double, String) -> Unit,
+    onEditInvoice: (InvoiceEntity) -> Unit = {},
+    onDeleteInvoice: (InvoiceEntity) -> Unit = {}
 ) {
     val cur = settings.currencySymbol
     var showNotifications by remember { mutableStateOf(false) }
@@ -70,36 +88,128 @@ fun DashboardScreen(
     var selectedInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
     var refillProduct by remember { mutableStateOf<ProductEntity?>(null) }
 
+    val isExplicitDark = settings.darkThemeMode == "DARK"
+    val dashboardBg = if (isExplicitDark) DarkBackground else LightBackground
+    val panelBg = if (isExplicitDark) DarkSurface.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.88f)
+    val panelBorderBrush = if (isExplicitDark) {
+        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f), Color(0xFF3B82F6).copy(alpha = 0.25f)))
+    } else {
+        Brush.linearGradient(
+            listOf(
+                Color.White,
+                Color(0xFFBFDBFE).copy(alpha = 0.85f),
+                Color.White.copy(alpha = 0.95f)
+            )
+        )
+    }
+    val panelText = if (isExplicitDark) DarkOnSurface else Color(0xFF0F172A)
+    val panelMuted = if (isExplicitDark) DarkOnSurfaceMuted else Color(0xFF64748B)
+    val subRowBg = if (isExplicitDark) DarkSurfaceVariant.copy(alpha = 0.8f) else Color(0xFFF3F8FF).copy(alpha = 0.9f)
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 24.dp),
+            .background(dashboardBg)
+            .drawBehind {
+                if (!isExplicitDark) {
+                    // Soft luminous sky-blue & lavender ambient glow behind frosted glass panels
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF93C5FD).copy(alpha = 0.36f), Color.Transparent),
+                            center = Offset(size.width * 0.15f, size.height * 0.45f),
+                            radius = size.width * 0.65f
+                        ),
+                        center = Offset(size.width * 0.15f, size.height * 0.45f),
+                        radius = size.width * 0.65f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFC4B5FD).copy(alpha = 0.28f), Color.Transparent),
+                            center = Offset(size.width * 0.88f, size.height * 0.68f),
+                            radius = size.width * 0.6f
+                        ),
+                        center = Offset(size.width * 0.88f, size.height * 0.68f),
+                        radius = size.width * 0.6f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF67E8F9).copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(size.width * 0.52f, size.height * 0.92f),
+                            radius = size.width * 0.55f
+                        ),
+                        center = Offset(size.width * 0.52f, size.height * 0.92f),
+                        radius = size.width * 0.55f
+                    )
+                }
+            },
+        contentPadding = PaddingValues(bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Curved Royal Blue Header + Welcome Banner
+        // 1. Deep Navy & Bright Royal Blue Shining Glass Header wrapping Logo + Welcome Banner + 2x3 KPI Cards
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                     .background(
-                        brush = Brush.verticalGradient(listOf(HeaderNavyTop, HeaderBlueBottom)),
-                        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                HeaderNavyTop,
+                                HeaderBlueMid,
+                                HeaderBlueBottom,
+                                Color(0xFF338BFF).copy(alpha = 0.94f)
+                            )
+                        )
                     )
+                    .drawBehind {
+                        // Radiant glass light orbs + crisp diagonal specular beam
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFF60A5FA).copy(alpha = 0.44f), Color.Transparent),
+                                center = Offset(size.width * 0.80f, size.height * 0.14f),
+                                radius = size.width * 0.68f
+                            ),
+                            center = Offset(size.width * 0.80f, size.height * 0.14f),
+                            radius = size.width * 0.68f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.30f), Color.Transparent),
+                                center = Offset(size.width * 0.10f, size.height * 0.62f),
+                                radius = size.width * 0.55f
+                            ),
+                            center = Offset(size.width * 0.10f, size.height * 0.62f),
+                            radius = size.width * 0.55f
+                        )
+                        val glossPath = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(size.width * 0.62f, 0f)
+                            lineTo(size.width * 0.18f, size.height * 0.55f)
+                            lineTo(0f, size.height * 0.36f)
+                            close()
+                        }
+                        drawPath(
+                            path = glossPath,
+                            brush = Brush.linearGradient(
+                                listOf(Color.White.copy(alpha = 0.12f), Color.Transparent)
+                            )
+                        )
+                    }
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Header Top Row: Circular Logo + Title/Tagline + Sync Pill + Bell Badge
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(50.dp)
                                 .clip(CircleShape)
                                 .background(Color.White)
-                                .border(2.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                                .border(2.5.dp, Color.White.copy(alpha = 0.82f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
@@ -113,20 +223,23 @@ fun DashboardScreen(
                                 contentScale = ContentScale.Crop
                             )
                         }
+
                         Spacer(Modifier.width(10.dp))
+
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = settings.shopName,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
+                                fontSize = 18.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = settings.tagline,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.88f),
                                 fontSize = 11.5.sp,
+                                fontStyle = FontStyle.Italic,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -134,53 +247,80 @@ fun DashboardScreen(
 
                         Spacer(Modifier.width(6.dp))
 
-                        // Sync Status Pill
+                        // Online Synced Pill
                         val (pillColor, pillIcon, pillLabel) = when (syncState.status) {
-                            SyncVisualStatus.ONLINE_SYNCED -> Triple(Color(0xFF16A34A), Icons.Rounded.CloudDone, "Online\nSynced")
-                            SyncVisualStatus.LOCAL_ONLY -> Triple(Color(0xFF0D9488), Icons.Rounded.VerifiedUser, "Local\nReady")
+                            SyncVisualStatus.ONLINE_SYNCED -> Triple(Color(0xFF138644), Icons.Rounded.CloudDone, "Online\nSynced")
+                            SyncVisualStatus.LOCAL_ONLY -> Triple(Color(0xFF0E7C7B), Icons.Rounded.CloudDone, "Online\nSynced")
                             SyncVisualStatus.OFFLINE -> Triple(Color(0xFFD97706), Icons.Rounded.CloudOff, "Offline\nMode")
                             SyncVisualStatus.SYNCING -> Triple(Color(0xFF0284C7), Icons.Rounded.CloudSync, "Syncing\nNow...")
                             SyncVisualStatus.SYNC_ERROR -> Triple(Color(0xFFDC2626), Icons.Rounded.SyncProblem, "Sync\nError")
                         }
                         Surface(
                             onClick = onOpenSyncCenter,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = pillColor,
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.18f))
+                                )
+                            ),
+                            shadowElevation = 4.dp,
                             modifier = Modifier.testTag("dashboard_sync_pill")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.White.copy(alpha = 0.18f), Color.Transparent)
+                                        )
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(pillIcon, contentDescription = "Sync status", tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.24f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(pillIcon, contentDescription = "Sync status", tint = Color.White, modifier = Modifier.size(15.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = pillLabel,
                                     color = Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    lineHeight = 11.sp
+                                    lineHeight = 11.5.sp
                                 )
                             }
                         }
 
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
 
-                        // Notification Bell with Red Badge
+                        // Notification Bell with Red Counter Badge
                         Box(contentAlignment = Alignment.TopEnd) {
                             IconButton(
                                 onClick = { showNotifications = true },
-                                modifier = Modifier.size(42.dp).testTag("dashboard_notifications_button")
+                                modifier = Modifier.size(44.dp).testTag("dashboard_notifications_button")
                             ) {
-                                Icon(Icons.Rounded.NotificationsNone, contentDescription = "Alerts", tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(
+                                    Icons.Outlined.Notifications,
+                                    contentDescription = "Alerts",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                             if (metrics.notificationCount > 0) {
                                 Box(
                                     modifier = Modifier
-                                        .padding(top = 4.dp, end = 4.dp)
+                                        .padding(top = 5.dp, end = 5.dp)
                                         .size(18.dp)
                                         .clip(CircleShape)
-                                        .background(DangerRed),
+                                        .background(Color(0xFFEF4444))
+                                        .border(1.dp, HeaderNavyTop, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -194,157 +334,225 @@ fun DashboardScreen(
                         }
                     }
 
-                    // Glass Welcome Banner
+                    // Frosted Shining Glass Welcome Banner
                     Surface(
                         onClick = onOpenStaffSwitcher,
                         shape = RoundedCornerShape(16.dp),
-                        color = Color.White.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        color = Color(0xFF1442A6).copy(alpha = 0.42f),
+                        border = BorderStroke(
+                            1.2.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.62f),
+                                    Color(0xFF93C5FD).copy(alpha = 0.25f),
+                                    Color.White.copy(alpha = 0.48f)
+                                )
+                            )
+                        ),
+                        shadowElevation = 4.dp,
                         modifier = Modifier.fillMaxWidth().testTag("dashboard_welcome_banner")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.22f),
+                                            Color.White.copy(alpha = 0.06f),
+                                            Color(0xFF0A2463).copy(alpha = 0.25f)
+                                        )
+                                    )
+                                )
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(36.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = HeaderNavyTop, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
+                                ColorfulShopBadge(modifier = Modifier.size(36.dp))
+                                Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Welcome Back${activeStaff?.let { ", ${it.name}" } ?: ""}!",
+                                    text = if (activeStaff != null && activeStaff.role != "OWNER") {
+                                        "Welcome Back, ${activeStaff.name}!"
+                                    } else {
+                                        "Welcome Back!"
+                                    },
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Manage your shop with ease (${activeStaff?.role ?: "OWNER"})",
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    fontSize = 11.sp
+                                    text = "Manage your shop with ease",
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    fontSize = 11.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    maxLines = 1
                                 )
                             }
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Color.White)
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        }
+                    }
+
+                    // 2x3 Colorful Statistics Cards Grid (inside the navy-royal gradient backdrop!)
+                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            KpiGradientCard(
+                                title = "Today's Sales",
+                                value = Formatters.formatCurrency(metrics.todaySales, cur),
+                                growthPct = metrics.todaySalesGrowthPct,
+                                icon = Icons.Rounded.ShoppingCart,
+                                colors = listOf(CardBlueStart, CardBlueEnd),
+                                showTrendLine = true,
+                                showBars = true,
+                                onClick = onViewInvoices,
+                                modifier = Modifier.weight(1f).testTag("kpi_today_sales")
+                            )
+                            KpiGradientCard(
+                                title = "Today's Purchase",
+                                value = Formatters.formatCurrency(metrics.todayPurchases, cur),
+                                growthPct = metrics.todayPurchaseGrowthPct,
+                                icon = Icons.Rounded.ShoppingBag,
+                                colors = listOf(CardGreenStart, CardGreenEnd),
+                                showBars = true,
+                                onClick = onViewProducts,
+                                modifier = Modifier.weight(1f).testTag("kpi_today_purchase")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            KpiGradientCard(
+                                title = "This Month Sales",
+                                value = Formatters.formatCurrency(metrics.monthSales, cur),
+                                growthPct = metrics.monthSalesGrowthPct,
+                                icon = Icons.Rounded.TrendingUp,
+                                colors = listOf(CardPurpleStart, CardPurpleEnd),
+                                showBars = true,
+                                onClick = onViewReports,
+                                modifier = Modifier.weight(1f).testTag("kpi_month_sales")
+                            )
+                            KpiGradientCard(
+                                title = "Total Profit",
+                                value = Formatters.formatCurrency(metrics.totalProfit, cur),
+                                growthPct = metrics.profitMarginPct,
+                                icon = Icons.Rounded.MonetizationOn,
+                                colors = listOf(CardOrangeStart, CardOrangeEnd),
+                                showBars = true,
+                                onClick = onViewReports,
+                                modifier = Modifier.weight(1f).testTag("kpi_total_profit")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            KpiGradientCard(
+                                title = "Total Expenses",
+                                value = Formatters.formatCurrency(metrics.totalExpenses, cur),
+                                growthPct = metrics.expensesGrowthPct,
+                                icon = Icons.Rounded.AccountBalanceWallet,
+                                colors = listOf(CardTealStart, CardTealEnd),
+                                showBars = true,
+                                onClick = onRecordExpense,
+                                modifier = Modifier.weight(1f).testTag("kpi_total_expenses")
+                            )
+                            KpiGradientCard(
+                                title = "Customer Dues",
+                                value = Formatters.formatCurrency(metrics.customerDues, cur),
+                                growthPct = null,
+                                icon = Icons.Rounded.Groups,
+                                colors = listOf(CardRoseStart, CardRoseEnd),
+                                showBars = false,
+                                showChevron = true,
+                                onClick = onViewCustomers,
+                                modifier = Modifier.weight(1f).testTag("kpi_customer_dues")
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 2. 2x3 Vibrant Gradient KPI Cards
+        // 2. Sales Overview Glassy Rounded Analytics Card
         item {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KpiGradientCard(
-                        title = "Today's Sales",
-                        value = Formatters.formatCurrency(metrics.todaySales, cur),
-                        subLabel = "Tap for bills",
-                        icon = Icons.Rounded.ShoppingCart,
-                        colors = listOf(CardBlueStart, CardBlueEnd),
-                        onClick = onViewInvoices,
-                        modifier = Modifier.weight(1f).testTag("kpi_today_sales")
-                    )
-                    KpiGradientCard(
-                        title = "Today's Purchase",
-                        value = Formatters.formatCurrency(metrics.todayPurchases, cur),
-                        subLabel = "Stock inward",
-                        icon = Icons.Rounded.ShoppingBag,
-                        colors = listOf(CardGreenStart, CardGreenEnd),
-                        onClick = onViewProducts,
-                        modifier = Modifier.weight(1f).testTag("kpi_today_purchase")
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KpiGradientCard(
-                        title = "This Month Sales",
-                        value = Formatters.formatCurrency(metrics.monthSales, cur),
-                        subLabel = "Month revenue",
-                        icon = Icons.Rounded.TrendingUp,
-                        colors = listOf(CardPurpleStart, CardPurpleEnd),
-                        onClick = onViewReports,
-                        modifier = Modifier.weight(1f).testTag("kpi_month_sales")
-                    )
-                    KpiGradientCard(
-                        title = "Total Profit",
-                        value = Formatters.formatCurrency(metrics.totalProfit, cur),
-                        subLabel = "Net margin",
-                        icon = Icons.Rounded.Savings,
-                        colors = listOf(CardOrangeStart, CardOrangeEnd),
-                        onClick = onViewReports,
-                        modifier = Modifier.weight(1f).testTag("kpi_total_profit")
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KpiGradientCard(
-                        title = "Total Expenses",
-                        value = Formatters.formatCurrency(metrics.totalExpenses, cur),
-                        subLabel = "Tap to manage",
-                        icon = Icons.Rounded.AccountBalanceWallet,
-                        colors = listOf(CardTealStart, CardTealEnd),
-                        onClick = onRecordExpense,
-                        modifier = Modifier.weight(1f).testTag("kpi_total_expenses")
-                    )
-                    KpiGradientCard(
-                        title = "Customer Dues",
-                        value = Formatters.formatCurrency(metrics.customerDues, cur),
-                        subLabel = "Collect pending",
-                        icon = Icons.Rounded.Groups,
-                        colors = listOf(CardRoseStart, CardRoseEnd),
-                        showChevron = true,
-                        onClick = onViewCustomers,
-                        modifier = Modifier.weight(1f).testTag("kpi_customer_dues")
-                    )
-                }
-            }
-        }
-
-        // 3. Sales Overview Bezier Area Chart Card
-        item {
-            val periodTotal = remember(chartPoints) { chartPoints.sumOf { it.value } }
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
+                color = panelBg,
+                border = BorderStroke(1.2.dp, panelBorderBrush),
+                shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
+                            )
+                        )
+                ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.BarChart, contentDescription = null, tint = CardBlueEnd, modifier = Modifier.size(20.dp))
+                            Icon(
+                                Icons.Rounded.BarChart,
+                                contentDescription = null,
+                                tint = CardBlueEnd,
+                                modifier = Modifier.size(20.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("Sales Overview", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                "Sales Overview",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = panelText
+                            )
                         }
+
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = if (isExplicitDark) DarkSurfaceVariant else Color(0xFFEFF6FF),
+                            border = BorderStroke(1.dp, panelBorderBrush)
                         ) {
-                            Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.padding(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 SalesChartRange.entries.forEach { range ->
                                     val selected = chartRange == range
                                     Surface(
                                         onClick = { onSelectChartRange(range) },
                                         shape = RoundedCornerShape(16.dp),
-                                        color = if (selected) CardBlueStart else Color.Transparent
+                                        color = if (selected) CardBlueEnd else Color.Transparent,
+                                        shadowElevation = if (selected) 2.dp else 0.dp
                                     ) {
                                         Text(
                                             text = range.label,
-                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 11.sp,
+                                            color = if (selected) Color.White else panelMuted,
+                                            fontSize = 10.5.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
@@ -352,70 +560,93 @@ fun DashboardScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(4.dp))
 
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF0F172A)
-                        ) {
-                            Text(
-                                text = "${chartRange.label}: ${Formatters.formatCurrency(periodTotal, cur)}",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    SalesBezierChart(
+                    SalesInteractiveAreaChart(
                         points = chartPoints,
                         currencySymbol = cur,
-                        modifier = Modifier.fillMaxWidth().height(135.dp)
+                        labelColor = panelMuted,
+                        gridColor = if (isExplicitDark) Color(0xFF334155) else Color(0xFFE6EDF7),
+                        modifier = Modifier.fillMaxWidth().height(122.dp)
                     )
+                }
                 }
             }
         }
 
-        // 4. 2-Column Mid Row: Stock Status Donut + Grow Your Business Promo Card
+        // 3. Side-by-Side Equal Height Row: Stock Status + Grow Your Business Promo Banner
         item {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(182.dp)
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Stock Status Donut
+                // Left: Stock Status (Glassy)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.weight(1f).height(186.dp)
+                    color = panelBg,
+                    border = BorderStroke(1.2.dp, panelBorderBrush),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
+                                )
+                            )
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = CardBlueEnd, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Rounded.ViewInAr,
+                                    contentDescription = null,
+                                    tint = CardBlueEnd,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Stock Status", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                                Text(
+                                    "Stock Status",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = panelText,
+                                    maxLines = 1
+                                )
                             }
-                            Text(
-                                text = "View All",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable(onClick = onViewProducts)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onViewProducts)
+                                    .padding(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "View All",
+                                    color = CardBlueEnd,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = CardBlueEnd,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -424,67 +655,142 @@ fun DashboardScreen(
                                 lowStockCount = metrics.lowStockCount,
                                 outOfStockCount = metrics.outOfStockCount,
                                 inStockPercent = metrics.inStockPercent,
-                                modifier = Modifier.size(86.dp)
+                                textColor = panelText,
+                                mutedColor = panelMuted,
+                                modifier = Modifier.size(84.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                                StockLegendDot(SuccessGreen, "In Stock", metrics.inStockCount)
-                                StockLegendDot(WarningAmber, "Low", metrics.lowStockCount)
-                                StockLegendDot(Color(0xFF94A3B8), "Out", metrics.outOfStockCount)
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                StockLegendDot(Color(0xFF00B85C), "In Stock", metrics.inStockCount, panelText, panelMuted)
+                                StockLegendDot(Color(0xFFF59E0B), "Low Stock", metrics.lowStockCount, panelText, panelMuted)
+                                StockLegendDot(Color(0xFF94A3B8), "Out of Stock", metrics.outOfStockCount, panelText, panelMuted)
                             }
                         }
                     }
                 }
 
-                // Grow Your Business Card
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(186.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF8C3BF7), Color(0xFF3B82F6), Color(0xFF0A3A8C))))
+                // Right: Grow Your Business Shining Glassy Promo Banner
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(
+                        1.2.dp,
+                        Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.22f))
+                        )
+                    ),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_promo_phones_1796554418439),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.28f,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(12.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF5FA2FF),
+                                        Color(0xFF6B46FF),
+                                        Color(0xFF4F16CC)
+                                    ),
+                                    start = Offset(0f, 0f),
+                                    end = Offset(450f, 450f)
+                                )
+                            )
+                            .drawBehind {
+                                // Subtle sparkle stars matching promo card atmosphere
+                                val sparkles = listOf(
+                                    Offset(size.width * 0.25f, size.height * 0.14f) to 4.dp.toPx(),
+                                    Offset(size.width * 0.62f, size.height * 0.12f) to 2.5.dp.toPx(),
+                                    Offset(size.width * 0.90f, size.height * 0.28f) to 3.dp.toPx(),
+                                    Offset(size.width * 0.56f, size.height * 0.62f) to 2.dp.toPx()
+                                )
+                                sparkles.forEach { (center, r) ->
+                                    drawCircle(Color.White.copy(alpha = 0.45f), radius = r, center = center)
+                                }
+                            }
                     ) {
-                        Column {
-                            Text(
-                                text = "Grow Your\nBusiness",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                lineHeight = 19.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "with ${settings.shopName}",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            onClick = onCreateBill,
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.White,
-                            modifier = Modifier.testTag("promo_start_billing_button")
+                        // Attractive smartphone product images positioned on the LEFT side
+                        Image(
+                            painter = painterResource(id = R.drawable.img_promo_phones_1796554418439),
+                            contentDescription = "Smartphones Showcase",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxHeight(0.84f)
+                                .width(84.dp)
+                                .clip(RoundedCornerShape(topEnd = 16.dp))
+                        )
+
+                        // Soft horizontal blend from phone art into rich blue-purple right text area
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.30f to Color(0xFF4F5EF7).copy(alpha = 0.22f),
+                                        0.48f to Color(0xFF5A3BF6).copy(alpha = 0.88f),
+                                        1.0f to Color(0xFF4712B8).copy(alpha = 0.95f)
+                                    )
+                                )
+                        )
+
+                        // Right-aligned promotional copy + white Start Billing pill button
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 66.dp, end = 10.dp, top = 14.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.Start
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Column {
+                                Text(
+                                    text = "Grow Your\nBusiness",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 17.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "with ${settings.shopName}",
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 9.5.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Surface(
+                                onClick = onCreateBill,
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color.White,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.testTag("promo_start_billing_button")
                             ) {
-                                Text("Start Billing", color = DeepCobalt, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = DeepCobalt, modifier = Modifier.size(16.dp))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Start Billing",
+                                        color = Color(0xFF0A2E7A),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowForward,
+                                        contentDescription = null,
+                                        tint = Color(0xFF0A2E7A),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -492,117 +798,271 @@ fun DashboardScreen(
             }
         }
 
-        // 5. Quick Actions Card
+        // 4. Quick Actions Full-Width Frosted Glass Container
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
+                color = panelBg,
+                border = BorderStroke(1.2.dp, panelBorderBrush),
+                shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(
+                    modifier = Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
+                            )
+                        )
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(20.dp))
+                            Icon(
+                                Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(20.dp)
+                            )
                             Spacer(Modifier.width(4.dp))
-                            Text("Quick Actions", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                "Quick Actions",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = panelText
+                            )
                         }
-                        TextButton(
-                            onClick = { showQuickHub = true },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showQuickHub = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
                         ) {
-                            Text("View All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                "View All",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CardBlueEnd
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = CardBlueEnd,
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+
+                    Spacer(Modifier.height(10.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        QuickActionSquare("Create\nBill", Icons.Rounded.PostAdd, listOf(CardBlueStart, CardBlueEnd), onCreateBill, Modifier.weight(1f).testTag("qa_create_bill"))
-                        QuickActionSquare("Add\nProduct", Icons.Rounded.Inventory2, listOf(CardGreenStart, CardGreenEnd), onAddProduct, Modifier.weight(1f).testTag("qa_add_product"))
-                        QuickActionSquare("Add\nCustomer", Icons.Rounded.GroupAdd, listOf(CardPurpleStart, CardPurpleEnd), onAddCustomer, Modifier.weight(1f).testTag("qa_add_customer"))
-                        QuickActionSquare("View\nInvoices", Icons.Rounded.Description, listOf(CardOrangeStart, CardOrangeEnd), onViewInvoices, Modifier.weight(1f).testTag("qa_view_invoices"))
-                        QuickActionSquare("Record\nExpense", Icons.Rounded.AccountBalanceWallet, listOf(CardTealStart, CardTealEnd), onRecordExpense, Modifier.weight(1f).testTag("qa_record_expense"))
+                        QuickActionSquare(
+                            label = "Create\nBill",
+                            icon = Icons.Rounded.PostAdd,
+                            colors = listOf(CardBlueStart, CardBlueEnd),
+                            onClick = onCreateBill,
+                            modifier = Modifier.weight(1f).testTag("qa_create_bill")
+                        )
+                        QuickActionSquare(
+                            label = "Add\nProduct",
+                            icon = Icons.Rounded.ViewInAr,
+                            colors = listOf(CardGreenStart, CardGreenEnd),
+                            onClick = onAddProduct,
+                            modifier = Modifier.weight(1f).testTag("qa_add_product")
+                        )
+                        QuickActionSquare(
+                            label = "Add\nCustomer",
+                            icon = Icons.Rounded.Groups,
+                            colors = listOf(CardPurpleStart, CardPurpleEnd),
+                            onClick = onAddCustomer,
+                            modifier = Modifier.weight(1f).testTag("qa_add_customer")
+                        )
+                        QuickActionSquare(
+                            label = "View\nInvoices",
+                            icon = Icons.Rounded.Description,
+                            colors = listOf(CardOrangeStart, CardOrangeEnd),
+                            onClick = onViewInvoices,
+                            modifier = Modifier.weight(1f).testTag("qa_view_invoices")
+                        )
+                        QuickActionSquare(
+                            label = "Record\nExpense",
+                            icon = Icons.Rounded.AccountBalanceWallet,
+                            colors = listOf(CardTealStart, CardTealEnd),
+                            onClick = onRecordExpense,
+                            modifier = Modifier.weight(1f).testTag("qa_record_expense")
+                        )
                     }
                 }
             }
         }
 
-        // 6. 2-Column Bottom Row: Recent Invoices + Low Stock Alert
+        // 5. Recent Invoices (3 latest) and Low Stock Alert (Side by Side Equal Height)
         item {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(174.dp)
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Recent Invoices
+                // Left: Recent Invoices (latest 3)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.weight(1f)
+                    color = panelBg,
+                    border = BorderStroke(1.2.dp, panelBorderBrush),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
+                                )
+                            )
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Recent Invoices", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-                            Text(
-                                text = "View All",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable(onClick = onViewInvoices)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    Icons.Rounded.Receipt,
+                                    contentDescription = null,
+                                    tint = Color(0xFF0A2E7A),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "Recent Invoices",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    color = panelText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onViewInvoices)
+                                    .padding(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "View All",
+                                    color = CardBlueEnd,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = CardBlueEnd,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
                         }
+
+                        Spacer(Modifier.height(6.dp))
+
                         if (metrics.recentInvoices.isEmpty()) {
-                            Text(
-                                text = "No bills created yet. Tap Start Billing to generate your first invoice.",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No bills yet.\nTap Start Billing.",
+                                    fontSize = 11.sp,
+                                    color = panelMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         } else {
-                            metrics.recentInvoices.take(3).forEach { inv ->
-                                val stColor = when (inv.paymentStatus) {
-                                    "PAID" -> SuccessGreen
-                                    "PARTIAL" -> WarningAmber
-                                    else -> DangerRed
-                                }
-                                Surface(
-                                    onClick = { selectedInvoice = inv },
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                metrics.recentInvoices.take(3).forEach { inv ->
+                                    val stColor = when (inv.paymentStatus) {
+                                        "PAID" -> Color(0xFF16A34A)
+                                        "PARTIAL" -> WarningAmber
+                                        else -> DangerRed
+                                    }
+                                    val stLabel = when (inv.paymentStatus) {
+                                        "PAID" -> "Paid"
+                                        "PARTIAL" -> "Part"
+                                        else -> "Due"
+                                    }
+                                    Surface(
+                                        onClick = { selectedInvoice = inv },
+                                        color = subRowBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(inv.invoiceNumber, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                                            Text(inv.customerName, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(Formatters.formatCurrency(inv.grandTotal, cur), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                        Surface(
-                                            color = stColor.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(6.dp)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = inv.paymentStatus,
-                                                color = stColor,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                                            Surface(
+                                                color = Color(0xFFE5F0FF),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = inv.invoiceNumber,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 8.8.sp,
+                                                    color = CardBlueEnd,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(5.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    inv.customerName,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = panelText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    lineHeight = 11.sp
+                                                )
+                                                Text(
+                                                    "${Formatters.formatShortDate(inv.invoiceDateEpochMs)} • ${Formatters.formatCurrency(inv.grandTotal, cur)}",
+                                                    fontSize = 8.3.sp,
+                                                    color = panelMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    lineHeight = 10.sp
+                                                )
+                                            }
+                                            Spacer(Modifier.width(3.dp))
+                                            Surface(
+                                                color = stColor.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = stLabel,
+                                                    color = stColor,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -611,65 +1071,132 @@ fun DashboardScreen(
                     }
                 }
 
-                // Low Stock Alert
+                // Right: Low Stock Alert
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.weight(1f)
+                    color = panelBg,
+                    border = BorderStroke(1.2.dp, panelBorderBrush),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
+                                )
+                            )
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = DangerRed,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(4.dp))
-                            Text("Low Stock Alert", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                            Text(
+                                "Low Stock Alert",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = panelText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+
+                        Spacer(Modifier.height(6.dp))
+
                         val alertProd = metrics.lowStockProducts.firstOrNull()
                         if (alertProd == null) {
                             Surface(
-                                color = SuccessGreen.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                color = SuccessGreen.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.25f)),
+                                modifier = Modifier.weight(1f).fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Rounded.Verified, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(28.dp))
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Verified,
+                                        contentDescription = null,
+                                        tint = SuccessGreen,
+                                        modifier = Modifier.size(28.dp)
+                                    )
                                     Spacer(Modifier.height(4.dp))
-                                    Text("All Stock Healthy", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = SuccessGreen)
-                                    Text("${metrics.totalStockUnits} total units", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Image(
-                                    painter = if (!alertProd.imageUri.isNullOrBlank()) {
-                                        rememberAsyncImagePainter(alertProd.imageUri)
-                                    } else {
-                                        painterResource(id = R.drawable.img_phone_sample_1796554420614)
-                                    },
-                                    contentDescription = alertProd.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(alertProd.name, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        text = if (alertProd.stockQty <= 0) "Out of Stock" else "Only ${alertProd.stockQty} Left",
-                                        color = DangerRed,
+                                        "All Stock Healthy",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 11.5.sp
+                                        fontSize = 11.5.sp,
+                                        color = SuccessGreen,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        "${metrics.totalStockUnits} total units",
+                                        fontSize = 10.sp,
+                                        color = panelMuted
                                     )
                                 }
                             }
-                            Button(
-                                onClick = { refillProduct = alertProd },
-                                colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(vertical = 6.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("low_stock_refill_button")
+                        } else {
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Refill Stock", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = subRowBg,
+                                        border = BorderStroke(1.dp, panelBorderBrush),
+                                        modifier = Modifier.size(52.dp)
+                                    ) {
+                                        Image(
+                                            painter = if (!alertProd.imageUri.isNullOrBlank()) {
+                                                rememberAsyncImagePainter(alertProd.imageUri)
+                                            } else {
+                                                painterResource(id = R.drawable.img_phone_sample_1796554420614)
+                                            },
+                                            contentDescription = alertProd.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            alertProd.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = panelText,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            lineHeight = 13.sp
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = if (alertProd.stockQty <= 0) "Out of Stock" else "Only ${alertProd.stockQty} Left",
+                                            color = DangerRed,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.5.sp
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = { refillProduct = alertProd },
+                                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().height(34.dp).testTag("low_stock_refill_button")
+                                ) {
+                                    Text("Refill Stock", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -680,12 +1207,21 @@ fun DashboardScreen(
 
     // Selected Recent Invoice Detail Modal
     selectedInvoice?.let { inv ->
+        val freshInv = metrics.recentInvoices.firstOrNull { it.id == inv.id } ?: inv
         InvoiceDetailDialog(
-            invoice = inv,
+            invoice = freshInv,
             settings = settings,
             onDismiss = { selectedInvoice = null },
-            onSwitchTemplate = { tpl -> onUpdateInvoiceTemplate(inv, tpl) },
-            onRecordPayment = { amt, method -> onRecordInvoicePayment(inv, amt, method) }
+            onSwitchTemplate = { tpl -> onUpdateInvoiceTemplate(freshInv, tpl) },
+            onRecordPayment = { amt, method -> onRecordInvoicePayment(freshInv, amt, method) },
+            onEditInvoice = {
+                selectedInvoice = null
+                onEditInvoice(freshInv)
+            },
+            onDeleteInvoice = {
+                selectedInvoice = null
+                onDeleteInvoice(freshInv)
+            }
         )
     }
 
@@ -835,44 +1371,150 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun ColorfulShopBadge(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        shadowElevation = 2.dp,
+        modifier = modifier
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+            val w = size.width
+            val h = size.height
+            // Shop base body
+            drawRoundRect(
+                color = Color(0xFFEFF6FF),
+                topLeft = Offset(w * 0.12f, h * 0.42f),
+                size = Size(w * 0.76f, h * 0.50f),
+                cornerRadius = CornerRadius(3.dp.toPx())
+            )
+            // Blue storefront window
+            drawRoundRect(
+                color = Color(0xFF2563EB),
+                topLeft = Offset(w * 0.22f, h * 0.54f),
+                size = Size(w * 0.30f, h * 0.28f),
+                cornerRadius = CornerRadius(2.dp.toPx())
+            )
+            // Coral door
+            drawRoundRect(
+                color = Color(0xFFF59E0B),
+                topLeft = Offset(w * 0.58f, h * 0.54f),
+                size = Size(w * 0.20f, h * 0.38f),
+                cornerRadius = CornerRadius(2.dp.toPx())
+            )
+            // Striped roof awning
+            val stripes = 4
+            val stripeW = (w * 0.86f) / stripes
+            for (i in 0 until stripes) {
+                drawRoundRect(
+                    color = if (i % 2 == 0) Color(0xFFEF4444) else Color(0xFF38BDF8),
+                    topLeft = Offset(w * 0.07f + i * stripeW, h * 0.14f),
+                    size = Size(stripeW - 1.dp.toPx(), h * 0.28f),
+                    cornerRadius = CornerRadius(2.dp.toPx())
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun KpiGradientCard(
     title: String,
     value: String,
-    subLabel: String,
+    growthPct: Int?,
     icon: ImageVector,
     colors: List<Color>,
+    showTrendLine: Boolean = false,
+    showBars: Boolean = true,
     showChevron: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = 600f),
+        label = "kpiScale"
+    )
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
-        shadowElevation = 3.dp,
-        modifier = modifier.height(94.dp)
+        border = BorderStroke(
+            1.2.dp,
+            Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.72f),
+                    Color.White.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.45f)
+                )
+            )
+        ),
+        shadowElevation = 7.dp,
+        modifier = modifier.height(82.dp).scale(scale)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.linearGradient(colors))
-                .padding(11.dp)
-        ) {
-            // Subtle bar chart watermark on bottom-right
-            Canvas(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(width = 48.dp, height = 34.dp)
-            ) {
-                val barW = size.width / 6f
-                val heights = listOf(0.35f, 0.55f, 0.45f, 0.78f, 0.95f)
-                heights.forEachIndexed { idx, h ->
-                    val bh = size.height * h
+                .drawBehind {
+                    // Glossy crystal-glass top highlight & diagonal specular reflection
                     drawRect(
-                        color = Color.White.copy(alpha = 0.2f),
-                        topLeft = Offset(idx * (barW * 1.15f), size.height - bh),
-                        size = Size(barW * 0.8f, bh)
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                            startY = 0f,
+                            endY = size.height * 0.55f
+                        )
                     )
+                    val shinePath = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width * 0.52f, 0f)
+                        lineTo(size.width * 0.22f, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(
+                        path = shinePath,
+                        brush = Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)
+                        )
+                    )
+                }
+                .padding(horizontal = 11.dp, vertical = 8.dp)
+        ) {
+            if (showBars) {
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(width = 44.dp, height = 34.dp)
+                ) {
+                    val barW = size.width / 6.2f
+                    val heights = listOf(0.32f, 0.50f, 0.42f, 0.72f, 0.92f)
+                    heights.forEachIndexed { idx, h ->
+                        val bh = size.height * h
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.24f),
+                            topLeft = Offset(idx * (barW * 1.18f), size.height - bh),
+                            size = Size(barW * 0.85f, bh),
+                            cornerRadius = CornerRadius(2.dp.toPx())
+                        )
+                    }
+                    if (showTrendLine) {
+                        val trendPath = Path().apply {
+                            moveTo(0f, size.height * 0.48f)
+                            lineTo(size.width * 0.30f, size.height * 0.24f)
+                            lineTo(size.width * 0.55f, size.height * 0.36f)
+                            lineTo(size.width * 0.95f, size.height * 0.04f)
+                        }
+                        drawPath(
+                            path = trendPath,
+                            color = Color.White.copy(alpha = 0.42f),
+                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
                 }
             }
 
@@ -880,23 +1522,34 @@ private fun KpiGradientCard(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = Color.White.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(38.dp)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
+                    Icon(
+                        icon,
+                        contentDescription = title,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
                 Spacer(Modifier.width(9.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Text(
                         text = title,
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 12.sp
                     )
                     Text(
                         text = value,
@@ -904,17 +1557,35 @@ private fun KpiGradientCard(
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.5.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 20.sp
                     )
-                    Text(
-                        text = subLabel,
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 10.sp,
-                        maxLines = 1
-                    )
+                    if (growthPct != null) {
+                        val isDown = growthPct < 0
+                        val arrow = if (isDown) "↓" else "↑"
+                        val sign = if (growthPct > 0) "+" else ""
+                        val pctColor = when {
+                            isDown -> Color(0xFFFECACA)
+                            growthPct > 0 -> Color(0xFFBBF7D0)
+                            else -> Color.White.copy(alpha = 0.86f)
+                        }
+                        Text(
+                            text = "$arrow $sign$growthPct%",
+                            color = pctColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            lineHeight = 12.sp
+                        )
+                    }
                 }
                 if (showChevron) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -929,30 +1600,63 @@ private fun QuickActionSquare(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = 650f),
+        label = "qaScale"
+    )
+
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = Color.Transparent,
-        shadowElevation = 2.dp,
-        modifier = modifier.height(78.dp)
+        border = BorderStroke(
+            1.2.dp,
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.20f))
+            )
+        ),
+        shadowElevation = 5.dp,
+        modifier = modifier.height(80.dp).scale(scale)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(colors))
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
+                            startY = 0f,
+                            endY = size.height * 0.52f
+                        )
+                    )
+                }
+                .padding(horizontal = 3.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.height(5.dp))
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
                 color = Color.White,
-                fontSize = 9.8.sp,
+                fontSize = 9.5.sp,
                 lineHeight = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                textAlign = TextAlign.Center,
                 maxLines = 2
             )
         }
@@ -960,89 +1664,207 @@ private fun QuickActionSquare(
 }
 
 @Composable
-private fun SalesBezierChart(
+private fun SalesInteractiveAreaChart(
     points: List<ChartPoint>,
     currencySymbol: String,
+    labelColor: Color,
+    gridColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val maxVal = (points.maxOfOrNull { it.value } ?: 0.0).coerceAtLeast(100.0)
-    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+    val maxVal = (points.maxOfOrNull { it.value } ?: 0.0).coerceAtLeast(3000.0)
+    val defaultSelectedIdx = remember(points) {
+        if (points.isEmpty()) 0
+        else {
+            val peakIdx = points.indices.maxByOrNull { points[it].value } ?: 0
+            if (points[peakIdx].value > 0.0) peakIdx else (points.size / 2).coerceAtMost(points.lastIndex)
+        }
+    }
+    var selectedIdx by remember(points) { mutableIntStateOf(defaultSelectedIdx) }
+    var chartCanvasSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val density = LocalDensity.current
+
+    val periodTotal = remember(points) { points.sumOf { it.value } }
+    val safeIdx = selectedIdx.coerceIn(0, (points.size - 1).coerceAtLeast(0))
+    val activePoint = points.getOrNull(safeIdx)
+    val tooltipText = if (activePoint != null) {
+        if (activePoint.value > 0.0) Formatters.formatCurrency(activePoint.value, currencySymbol)
+        else Formatters.formatCurrency(periodTotal, currencySymbol)
+    } else "${currencySymbol}0"
 
     Column(modifier = modifier) {
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // Y-Axis ticks
-            Column(
-                modifier = Modifier.fillMaxHeight().padding(end = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(Formatters.formatCompactCurrency(maxVal, currencySymbol), fontSize = 9.5.sp, color = labelColor)
-                Text(Formatters.formatCompactCurrency(maxVal / 2.0, currencySymbol), fontSize = 9.5.sp, color = labelColor)
-                Text("${currencySymbol}0", fontSize = 9.5.sp, color = labelColor)
-            }
-
-            Canvas(modifier = Modifier.weight(1f).fillMaxHeight().padding(vertical = 8.dp)) {
-                val w = size.width
-                val h = size.height
-                // Grid lines
-                listOf(0f, 0.5f, 1f).forEach { frac ->
-                    val y = h * frac
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Y-axis ticks (3 compact steps: top, mid, 0k)
+                Column(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .fillMaxHeight()
+                        .padding(top = 22.dp, bottom = 5.dp, end = 4.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(Formatters.formatCompactCurrency(maxVal, ""), fontSize = 9.sp, color = labelColor, maxLines = 1)
+                    Text(Formatters.formatCompactCurrency(maxVal / 2.0, ""), fontSize = 9.sp, color = labelColor, maxLines = 1)
+                    Text("0k", fontSize = 9.sp, color = labelColor, maxLines = 1)
                 }
 
-                if (points.isEmpty()) return@Canvas
-                val stepX = if (points.size > 1) w / (points.size - 1) else w
-                val coords = points.mapIndexed { idx, pt ->
-                    val x = if (points.size > 1) idx * stepX else w / 2f
-                    val y = h - ((pt.value / maxVal).toFloat().coerceIn(0f, 1f) * h)
-                    Offset(x, y)
-                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .onSizeChanged { chartCanvasSize = it }
+                        .pointerInput(points) {
+                            detectTapGestures { offset ->
+                                if (points.isEmpty()) return@detectTapGestures
+                                val padPx = 10.dp.toPx()
+                                val usableW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                                val frac = ((offset.x - padPx) / usableW).coerceIn(0f, 1f)
+                                val nearest = (frac * (points.size - 1)).roundToInt().coerceIn(0, points.lastIndex)
+                                selectedIdx = nearest
+                            }
+                        }
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 22.dp, bottom = 5.dp, start = 10.dp, end = 10.dp)
+                    ) {
+                        val w = size.width
+                        val h = size.height
 
-                val strokePath = Path().apply {
-                    moveTo(coords.first().x, coords.first().y)
-                    for (i in 1 until coords.size) {
-                        val p0 = coords[i - 1]
-                        val p1 = coords[i]
-                        val midX = (p0.x + p1.x) / 2f
-                        cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                        // Horizontal grid lines
+                        listOf(0f, 0.5f, 1f).forEach { frac ->
+                            val y = h * frac
+                            drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+                        }
+
+                        if (points.isEmpty()) return@Canvas
+
+                        val stepX = if (points.size > 1) w / (points.size - 1) else w
+                        // Vertical faint grid lines aligned with X points
+                        points.indices.forEach { idx ->
+                            val x = if (points.size > 1) idx * stepX else w / 2f
+                            drawLine(gridColor.copy(alpha = 0.55f), Offset(x, 0f), Offset(x, h), strokeWidth = 0.8.dp.toPx())
+                        }
+
+                        val coords = points.mapIndexed { idx, pt ->
+                            val x = if (points.size > 1) idx * stepX else w / 2f
+                            val y = h - ((pt.value / maxVal).toFloat().coerceIn(0f, 1f) * h)
+                            Offset(x, y)
+                        }
+
+                        val strokePath = Path().apply {
+                            moveTo(coords.first().x, coords.first().y)
+                            for (i in 1 until coords.size) {
+                                val p0 = coords[i - 1]
+                                val p1 = coords[i]
+                                val midX = (p0.x + p1.x) / 2f
+                                cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                            }
+                        }
+
+                        val fillPath = Path().apply {
+                            addPath(strokePath)
+                            lineTo(coords.last().x, h)
+                            lineTo(coords.first().x, h)
+                            close()
+                        }
+
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                listOf(Color(0xFF1677FF).copy(alpha = 0.30f), Color(0xFF1677FF).copy(alpha = 0.02f))
+                            )
+                        )
+
+                        drawPath(
+                            path = strokePath,
+                            color = Color(0xFF1677FF),
+                            style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round)
+                        )
+
+                        coords.forEachIndexed { idx, pt ->
+                            val isSelected = idx == safeIdx
+                            if (isSelected) {
+                                drawCircle(Color(0xFF1677FF).copy(alpha = 0.18f), radius = 8.5.dp.toPx(), center = pt)
+                            }
+                            drawCircle(Color.White, radius = if (isSelected) 5.5.dp.toPx() else 4.5.dp.toPx(), center = pt)
+                            drawCircle(Color(0xFF1677FF), radius = if (isSelected) 3.8.dp.toPx() else 3.dp.toPx(), center = pt)
+                        }
                     }
-                }
 
-                val fillPath = Path().apply {
-                    addPath(strokePath)
-                    lineTo(coords.last().x, h)
-                    lineTo(coords.first().x, h)
-                    close()
-                }
+                    // Floating Dark Navy Tooltip with pointer right above selected point
+                    if (points.isNotEmpty() && chartCanvasSize.width > 0) {
+                        val padPx = with(density) { 10.dp.toPx() }
+                        val topPadPx = with(density) { 22.dp.toPx() }
+                        val bottomPadPx = with(density) { 5.dp.toPx() }
+                        val usableW = (chartCanvasSize.width - padPx * 2f).coerceAtLeast(1f)
+                        val usableH = (chartCanvasSize.height - topPadPx - bottomPadPx).coerceAtLeast(1f)
+                        val dotX = if (points.size > 1) padPx + safeIdx * (usableW / (points.size - 1)) else chartCanvasSize.width / 2f
+                        val ptVal = points[safeIdx].value
+                        val dotY = topPadPx + usableH - ((ptVal / maxVal).toFloat().coerceIn(0f, 1f) * usableH)
 
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        listOf(CardBlueStart.copy(alpha = 0.35f), CardBlueStart.copy(alpha = 0.02f))
-                    )
-                )
+                        val tooltipW = with(density) { 88.dp.toPx() }
+                        val tooltipH = with(density) { 22.dp.toPx() }
+                        val clampedX = (dotX - tooltipW / 2f).coerceIn(0f, (chartCanvasSize.width - tooltipW).coerceAtLeast(0f))
+                        val targetY = (dotY - tooltipH - with(density) { 8.dp.toPx() }).coerceAtLeast(0f)
 
-                drawPath(
-                    path = strokePath,
-                    color = CardBlueStart,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                coords.forEach { pt ->
-                    drawCircle(Color.White, radius = 4.5.dp.toPx(), center = pt)
-                    drawCircle(CardBlueStart, radius = 3.dp.toPx(), center = pt)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .offset { IntOffset(clampedX.roundToInt(), targetY.roundToInt()) }
+                                .width(88.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF0A2458),
+                                shadowElevation = 3.dp
+                            ) {
+                                Text(
+                                    text = tooltipText,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            Canvas(modifier = Modifier.size(width = 10.dp, height = 5.dp)) {
+                                val tri = Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width / 2f, size.height)
+                                    close()
+                                }
+                                drawPath(tri, Color(0xFF0A2458))
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
+
+        // X-axis day/month labels aligned with plotted points
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 36.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 42.dp, end = 8.dp, top = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             val step = if (points.size > 7) 2 else 1
             points.forEachIndexed { idx, pt ->
                 if (idx % step == 0 || idx == points.lastIndex) {
-                    Text(pt.label, fontSize = 10.sp, color = labelColor)
+                    Text(
+                        text = pt.label,
+                        fontSize = 10.sp,
+                        fontWeight = if (idx == safeIdx) FontWeight.Bold else FontWeight.Normal,
+                        color = if (idx == safeIdx) CardBlueEnd else labelColor
+                    )
                 }
             }
         }
@@ -1055,14 +1877,16 @@ private fun StockDonutRing(
     lowStockCount: Int,
     outOfStockCount: Int,
     inStockPercent: Int,
+    textColor: Color,
+    mutedColor: Color,
     modifier: Modifier = Modifier
 ) {
     val total = (inStockCount + lowStockCount + outOfStockCount).coerceAtLeast(1)
     val animatedPct by animateFloatAsState(targetValue = inStockPercent.toFloat(), label = "stockPct")
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
-            val stroke = 10.dp.toPx()
+        Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+            val stroke = 9.5.dp.toPx()
             val arcSize = Size(size.width - stroke, size.height - stroke)
             val topLeft = Offset(stroke / 2f, stroke / 2f)
 
@@ -1082,30 +1906,70 @@ private fun StockDonutRing(
                 val greySweep = (outOfStockCount.toFloat() / total) * 360f
                 var start = -90f
                 if (greenSweep > 0f) {
-                    drawArc(SuccessGreen, start, greenSweep, false, topLeft, arcSize, style = Stroke(stroke))
+                    drawArc(Color(0xFF00B85C), start, greenSweep, false, topLeft, arcSize, style = Stroke(stroke))
                     start += greenSweep
                 }
                 if (amberSweep > 0f) {
-                    drawArc(WarningAmber, start, amberSweep, false, topLeft, arcSize, style = Stroke(stroke))
+                    drawArc(Color(0xFFFACC15), start, amberSweep, false, topLeft, arcSize, style = Stroke(stroke))
                     start += amberSweep
                 }
                 if (greySweep > 0f) {
-                    drawArc(Color(0xFF94A3B8), start, greySweep, false, topLeft, arcSize, style = Stroke(stroke))
+                    drawArc(Color(0xFFCBD5E1), start, greySweep, false, topLeft, arcSize, style = Stroke(stroke))
                 }
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${animatedPct.toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("In Stock", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "${animatedPct.toInt()}%",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp,
+                color = textColor,
+                lineHeight = 17.sp
+            )
+            Text(
+                "In Stock",
+                fontSize = 8.5.sp,
+                color = mutedColor,
+                lineHeight = 10.sp
+            )
         }
     }
 }
 
 @Composable
-private fun StockLegendDot(color: Color, label: String, count: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+private fun StockLegendDot(
+    color: Color,
+    label: String,
+    count: Int,
+    textColor: Color,
+    mutedColor: Color
+) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(
+            modifier = Modifier
+                .padding(top = 3.dp)
+                .size(7.5.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
         Spacer(Modifier.width(5.dp))
-        Text("$label ($count)", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Column {
+            Text(
+                label,
+                fontSize = 9.5.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                "($count)",
+                fontSize = 9.sp,
+                lineHeight = 10.5.sp,
+                color = mutedColor,
+                maxLines = 1
+            )
+        }
     }
 }

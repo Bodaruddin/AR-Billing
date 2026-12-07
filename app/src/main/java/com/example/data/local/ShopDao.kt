@@ -136,6 +136,24 @@ interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertInvoices(invoices: List<InvoiceEntity>)
 
+    @Query("DELETE FROM invoices WHERE userId = :userId AND id = :invoiceId")
+    suspend fun deleteInvoice(userId: String, invoiceId: String)
+
+    @Query("SELECT * FROM imei_units WHERE userId = :userId AND invoiceId = :invoiceId")
+    suspend fun getImeiUnitsByInvoiceId(userId: String, invoiceId: String): List<ImeiUnitEntity>
+
+    @Query("SELECT * FROM stock_movements WHERE userId = :userId AND referenceId = :referenceId")
+    suspend fun getStockMovementsByReference(userId: String, referenceId: String): List<StockMovementEntity>
+
+    @Query("DELETE FROM stock_movements WHERE userId = :userId AND referenceId = :referenceId")
+    suspend fun deleteStockMovementsByReference(userId: String, referenceId: String)
+
+    @Query("SELECT * FROM customer_payments WHERE userId = :userId AND invoiceId = :invoiceId")
+    suspend fun getCustomerPaymentsByInvoiceId(userId: String, invoiceId: String): List<CustomerPaymentEntity>
+
+    @Query("DELETE FROM customer_payments WHERE userId = :userId AND invoiceId = :invoiceId")
+    suspend fun deleteCustomerPaymentsByInvoiceId(userId: String, invoiceId: String)
+
     // --- Expenses ---
     @Query("SELECT * FROM expenses WHERE userId = :userId ORDER BY expenseDateEpochMs DESC")
     fun observeExpenses(userId: String): Flow<List<ExpenseEntity>>
@@ -343,6 +361,304 @@ interface ShopDao {
         }
 
         enqueueSyncItems(syncBatch)
+    }
+
+    @Transaction
+    suspend fun deleteInvoiceAtomic(userId: String, invoiceId: String) {
+        val oldInvoice = getInvoiceById(userId, invoiceId) ?: return
+        val now = System.currentTimeMillis()
+        val syncBatch = mutableListOf<SyncQueueEntity>()
+
+        revertInvoiceEffects(oldInvoice, now, syncBatch)
+
+        deleteInvoice(userId, invoiceId)
+        syncBatch += SyncQueueEntity(
+            key = "invoices:$invoiceId",
+            userId = userId,
+            collectionName = "invoices",
+            documentId = invoiceId,
+            operation = "DELETE",
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+
+        enqueueSyncItems(syncBatch)
+    }
+
+    @Transaction
+    suspend fun updateInvoiceAtomic(
+        updatedInvoice: InvoiceEntity,
+        newItems: List<InvoiceLineItem>
+    ) {
+        val userId = updatedInvoice.userId
+        val now = updatedInvoice.updatedAtEpochMs
+        val syncBatch = mutableListOf<SyncQueueEntity>()
+
+        val oldInvoice = getInvoiceById(userId, updatedInvoice.id)
+        if (oldInvoice != null) {
+            revertInvoiceEffects(oldInvoice, now, syncBatch)
+        }
+
+        upsertInvoice(updatedInvoice)
+        syncBatch += SyncQueueEntity(
+            key = "invoices:${updatedInvoice.id}",
+            userId = userId,
+            collectionName = "invoices",
+            documentId = updatedInvoice.id,
+            operation = "UPSERT",
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+
+        applyInvoiceEffects(updatedInvoice, newItems, now, syncBatch)
+        enqueueSyncItems(syncBatch)
+    }
+
+    private suspend fun revertInvoiceEffects(
+        oldInvoice: InvoiceEntity,
+        now: Long,
+        syncBatch: MutableList<SyncQueueEntity>
+    ) {
+        val userId = oldInvoice.userId
+        val oldItems = LineItemJsonCodec.decodeInvoiceItems(oldInvoice.itemsJson)
+        val restoredUnitIds = mutableSetOf<String>()
+
+        for (item in oldItems) {
+            val product = getProductById(userId, item.productId)
+            if (product != null) {
+                val restoredQty = (product.stockQty + item.qty).coerceAtLeast(0)
+                upsertProduct(product.copy(stockQty = restoredQty, updatedAtEpochMs = now))
+                syncBatch += SyncQueueEntity(
+                    key = "products:${product.id}",
+                    userId = userId,
+                    collectionName = "products",
+                    documentId = product.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+            for (unitId in item.selectedImeiUnitIds) {
+                if (restoredUnitIds.add(unitId)) {
+                    val unit = getImeiUnitById(userId, unitId)
+                    if (unit != null) {
+                        upsertImeiUnit(
+                            unit.copy(
+                                status = "IN_STOCK",
+                                invoiceId = null,
+                                soldAtEpochMs = null,
+                                updatedAtEpochMs = now
+                            )
+                        )
+                        syncBatch += SyncQueueEntity(
+                            key = "imei_units:${unit.id}",
+                            userId = userId,
+                            collectionName = "imei_units",
+                            documentId = unit.id,
+                            operation = "UPSERT",
+                            createdAtEpochMs = now,
+                            updatedAtEpochMs = now
+                        )
+                    }
+                }
+            }
+        }
+
+        val linkedUnits = getImeiUnitsByInvoiceId(userId, oldInvoice.id)
+        for (unit in linkedUnits) {
+            if (restoredUnitIds.add(unit.id)) {
+                upsertImeiUnit(
+                    unit.copy(
+                        status = "IN_STOCK",
+                        invoiceId = null,
+                        soldAtEpochMs = null,
+                        updatedAtEpochMs = now
+                    )
+                )
+                syncBatch += SyncQueueEntity(
+                    key = "imei_units:${unit.id}",
+                    userId = userId,
+                    collectionName = "imei_units",
+                    documentId = unit.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+
+        val oldMovements = getStockMovementsByReference(userId, oldInvoice.id)
+        if (oldMovements.isNotEmpty()) {
+            deleteStockMovementsByReference(userId, oldInvoice.id)
+            for (mov in oldMovements) {
+                syncBatch += SyncQueueEntity(
+                    key = "stock_movements:${mov.id}",
+                    userId = userId,
+                    collectionName = "stock_movements",
+                    documentId = mov.id,
+                    operation = "DELETE",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+
+        val oldPayments = getCustomerPaymentsByInvoiceId(userId, oldInvoice.id)
+        if (oldPayments.isNotEmpty()) {
+            deleteCustomerPaymentsByInvoiceId(userId, oldInvoice.id)
+            for (pay in oldPayments) {
+                syncBatch += SyncQueueEntity(
+                    key = "customer_payments:${pay.id}",
+                    userId = userId,
+                    collectionName = "customer_payments",
+                    documentId = pay.id,
+                    operation = "DELETE",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+
+        if (oldInvoice.customerId.isNotBlank()) {
+            val cust = getCustomerById(userId, oldInvoice.customerId)
+            if (cust != null) {
+                upsertCustomer(
+                    cust.copy(
+                        totalPurchases = (cust.totalPurchases - oldInvoice.grandTotal).coerceAtLeast(0.0),
+                        totalPaid = (cust.totalPaid - oldInvoice.paidAmount).coerceAtLeast(0.0),
+                        pendingDues = (cust.pendingDues - oldInvoice.dueAmount).coerceAtLeast(0.0),
+                        updatedAtEpochMs = now
+                    )
+                )
+                syncBatch += SyncQueueEntity(
+                    key = "customers:${cust.id}",
+                    userId = userId,
+                    collectionName = "customers",
+                    documentId = cust.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+    }
+
+    private suspend fun applyInvoiceEffects(
+        invoice: InvoiceEntity,
+        items: List<InvoiceLineItem>,
+        now: Long,
+        syncBatch: MutableList<SyncQueueEntity>
+    ) {
+        val userId = invoice.userId
+        for (item in items) {
+            val product = getProductById(userId, item.productId)
+            if (product != null) {
+                val newQty = (product.stockQty - item.qty).coerceAtLeast(0)
+                upsertProduct(product.copy(stockQty = newQty, updatedAtEpochMs = now))
+                syncBatch += SyncQueueEntity(
+                    key = "products:${product.id}",
+                    userId = userId,
+                    collectionName = "products",
+                    documentId = product.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+
+            for (unitId in item.selectedImeiUnitIds) {
+                val unit = getImeiUnitById(userId, unitId)
+                if (unit != null) {
+                    upsertImeiUnit(
+                        unit.copy(
+                            status = "SOLD",
+                            invoiceId = invoice.id,
+                            soldAtEpochMs = now,
+                            updatedAtEpochMs = now
+                        )
+                    )
+                    syncBatch += SyncQueueEntity(
+                        key = "imei_units:${unit.id}",
+                        userId = userId,
+                        collectionName = "imei_units",
+                        documentId = unit.id,
+                        operation = "UPSERT",
+                        createdAtEpochMs = now,
+                        updatedAtEpochMs = now
+                    )
+                }
+            }
+
+            val mov = StockMovementEntity(
+                id = newRecordId("mov"),
+                userId = userId,
+                productId = item.productId,
+                productName = item.productName,
+                movementType = "SALE_OUT",
+                quantityDelta = -item.qty,
+                unitPrice = item.unitPrice,
+                referenceId = invoice.id,
+                note = "Sold on Invoice ${invoice.invoiceNumber}",
+                timestampEpochMs = invoice.invoiceDateEpochMs
+            )
+            upsertStockMovement(mov)
+            syncBatch += SyncQueueEntity(
+                key = "stock_movements:${mov.id}",
+                userId = userId,
+                collectionName = "stock_movements",
+                documentId = mov.id,
+                operation = "UPSERT",
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now
+            )
+        }
+
+        if (invoice.customerId.isNotBlank()) {
+            val cust = getCustomerById(userId, invoice.customerId)
+            if (cust != null) {
+                upsertCustomer(
+                    cust.copy(
+                        totalPurchases = cust.totalPurchases + invoice.grandTotal,
+                        totalPaid = cust.totalPaid + invoice.paidAmount,
+                        pendingDues = (cust.pendingDues + invoice.dueAmount).coerceAtLeast(0.0),
+                        updatedAtEpochMs = now
+                    )
+                )
+                syncBatch += SyncQueueEntity(
+                    key = "customers:${cust.id}",
+                    userId = userId,
+                    collectionName = "customers",
+                    documentId = cust.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+
+            if (invoice.paidAmount > 0.0) {
+                val payment = CustomerPaymentEntity(
+                    id = newRecordId("pay"),
+                    userId = userId,
+                    customerId = invoice.customerId,
+                    customerName = invoice.customerName,
+                    invoiceId = invoice.id,
+                    amount = invoice.paidAmount,
+                    paymentMethod = invoice.paymentMethod,
+                    note = "Payment for Invoice ${invoice.invoiceNumber}",
+                    paidAtEpochMs = invoice.invoiceDateEpochMs
+                )
+                upsertCustomerPayment(payment)
+                syncBatch += SyncQueueEntity(
+                    key = "customer_payments:${payment.id}",
+                    userId = userId,
+                    collectionName = "customer_payments",
+                    documentId = payment.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
     }
 
     @Transaction

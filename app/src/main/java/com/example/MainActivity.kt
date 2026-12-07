@@ -7,10 +7,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -19,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,9 +38,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.InvoiceEntity
 import com.example.data.local.ShopDatabase
 import com.example.data.remote.FirestoreSyncEngine
 import com.example.data.remote.NetworkMonitor
+import com.example.data.remote.SupabaseSyncClient
 import com.example.data.repository.ShopRepository
 import com.example.ui.screens.*
 import com.example.ui.theme.ARMobileTheme
@@ -146,7 +154,8 @@ private fun ShopAppRoot(
                     null
                 }
                 val networkMonitor = NetworkMonitor(app)
-                val syncEngine = FirestoreSyncEngine(firestore, dao, networkMonitor, firebaseAuth)
+                val supabaseClient = SupabaseSyncClient(app, dao)
+                val syncEngine = FirestoreSyncEngine(firestore, dao, networkMonitor, firebaseAuth, supabaseClient)
                 val repository = ShopRepository(dao, syncEngine)
                 return ShopViewModel(
                     repository = repository,
@@ -172,7 +181,8 @@ private fun ShopAppRoot(
     val staffAccounts by viewModel.staffAccounts.collectAsStateWithLifecycle()
     val activeStaff by viewModel.activeStaff.collectAsStateWithLifecycle()
     val syncQueue by viewModel.syncQueue.collectAsStateWithLifecycle()
-    val manualOffline by viewModel.manualOfflineOverride.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val supabaseConfigured by viewModel.supabaseConfigured.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
     val chartRange by viewModel.chartRange.collectAsStateWithLifecycle()
@@ -188,6 +198,7 @@ private fun ShopAppRoot(
     }
 
     var navStack by remember { mutableStateOf(listOf(AppDestination.HOME)) }
+    var editingInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
     val currentDestination = navStack.lastOrNull() ?: AppDestination.HOME
     val isMainTab = MAIN_TABS.any { it.destination == currentDestination }
 
@@ -208,6 +219,7 @@ private fun ShopAppRoot(
             }
         }
         if (MAIN_TABS.any { it.destination == dest }) {
+            editingInvoice = null
             navStack = listOf(dest)
         } else if (currentDestination != dest) {
             navStack = navStack + dest
@@ -215,6 +227,9 @@ private fun ShopAppRoot(
     }
 
     fun navigateBack() {
+        if (currentDestination == AppDestination.BILLING) {
+            editingInvoice = null
+        }
         if (navStack.size > 1) {
             navStack = navStack.dropLast(1)
         } else if (currentDestination != AppDestination.HOME) {
@@ -275,7 +290,10 @@ private fun ShopAppRoot(
                                     activeStaff = activeStaff,
                                     dueCustomers = customers.filter { it.pendingDues > 0.01 },
                                     onSelectChartRange = viewModel::setChartRange,
-                                    onCreateBill = { navigateTo(AppDestination.BILLING) },
+                                    onCreateBill = {
+                                        editingInvoice = null
+                                        navigateTo(AppDestination.BILLING)
+                                    },
                                     onAddProduct = { navigateTo(AppDestination.PRODUCTS) },
                                     onAddCustomer = { navigateTo(AppDestination.CUSTOMERS) },
                                     onViewInvoices = { navigateTo(AppDestination.INVOICES) },
@@ -288,7 +306,12 @@ private fun ShopAppRoot(
                                     onOpenStaffSwitcher = { navigateTo(AppDestination.SETTINGS) },
                                     onQuickRefillStock = { prod, qty -> viewModel.quickRefillStock(prod, qty) },
                                     onUpdateInvoiceTemplate = viewModel::updateInvoiceTemplate,
-                                    onRecordInvoicePayment = viewModel::recordInvoicePayment
+                                    onRecordInvoicePayment = viewModel::recordInvoicePayment,
+                                    onEditInvoice = { inv ->
+                                        editingInvoice = inv
+                                        navigateTo(AppDestination.BILLING)
+                                    },
+                                    onDeleteInvoice = viewModel::deleteInvoice
                                 )
 
                                 AppDestination.PRODUCTS -> ProductsScreen(
@@ -332,7 +355,10 @@ private fun ShopAppRoot(
                                     settings = settings,
                                     syncState = syncState,
                                     syncQueue = syncQueue,
-                                    manualOffline = manualOffline,
+                                    isOnline = isOnline,
+                                    supabaseConfigured = supabaseConfigured,
+                                    currentSupabaseUrl = viewModel.currentSupabaseUrl(),
+                                    hasSavedSupabase = viewModel.hasSavedSupabaseCredentials(),
                                     staffAccounts = staffAccounts,
                                     activeStaff = activeStaff,
                                     userEmail = user?.email,
@@ -340,7 +366,8 @@ private fun ShopAppRoot(
                                     onOpenTemplatesStudio = { navigateTo(AppDestination.TEMPLATES_STUDIO) },
                                     onSyncNow = viewModel::syncNow,
                                     onRetryFailedSync = viewModel::retryFailedSync,
-                                    onToggleOfflineSimulation = viewModel::toggleOfflineSimulation,
+                                    onConnectSupabase = viewModel::connectSupabaseDatabase,
+                                    onDisconnectSupabase = viewModel::disconnectSupabaseDatabase,
                                     onSaveStaff = viewModel::saveStaffAccount,
                                     onDeleteStaff = viewModel::deleteStaffAccount,
                                     onSelectActiveStaff = viewModel::selectActiveStaff,
@@ -391,16 +418,43 @@ private fun ShopAppRoot(
                                         )
                                     },
                                     onUpdateInvoiceTemplate = viewModel::updateInvoiceTemplate,
-                                    onRecordInvoicePayment = viewModel::recordInvoicePayment
+                                    onRecordInvoicePayment = viewModel::recordInvoicePayment,
+                                    editingInvoice = editingInvoice,
+                                    onUpdateInvoice = { existing, customer, walkName, walkPhone, items, gstBill, discAmt, discPct, paid, method, tplId, notes, terms, onUpdated ->
+                                        viewModel.updateInvoice(
+                                            existingInvoice = existing,
+                                            customer = customer,
+                                            walkInName = walkName,
+                                            walkInPhone = walkPhone,
+                                            items = items,
+                                            gstBill = gstBill,
+                                            billDiscountAmount = discAmt,
+                                            billDiscountPercent = discPct,
+                                            paidAmount = paid,
+                                            paymentMethod = method,
+                                            templateId = tplId,
+                                            notes = notes,
+                                            terms = terms,
+                                            onUpdated = onUpdated
+                                        )
+                                    }
                                 )
 
                                 AppDestination.INVOICES -> InvoicesScreen(
                                     invoices = invoices,
                                     settings = settings,
                                     onBack = { navigateBack() },
-                                    onCreateBill = { navigateTo(AppDestination.BILLING) },
+                                    onCreateBill = {
+                                        editingInvoice = null
+                                        navigateTo(AppDestination.BILLING)
+                                    },
                                     onUpdateTemplate = viewModel::updateInvoiceTemplate,
-                                    onRecordPayment = viewModel::recordInvoicePayment
+                                    onRecordPayment = viewModel::recordInvoicePayment,
+                                    onEditInvoice = { inv ->
+                                        editingInvoice = inv
+                                        navigateTo(AppDestination.BILLING)
+                                    },
+                                    onDeleteInvoice = viewModel::deleteInvoice
                                 )
 
                                 AppDestination.EXPENSES -> ExpensesScreen(
@@ -432,61 +486,147 @@ private fun ShopBottomNavigationBar(
 ) {
     Surface(
         color = BottomNavNavy,
-        shadowElevation = 12.dp,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        shadowElevation = 18.dp,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.25f),
+                    Color(0xFF7DD3FC).copy(alpha = 0.55f),
+                    Color.White.copy(alpha = 0.25f)
+                )
+            )
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MAIN_TABS.forEach { tab ->
-                val selected = currentDestination == tab.destination
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelect(tab.destination) }
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0D338A),
+                            Color(0xFF072160),
+                            BottomNavNavy
                         )
-                        .padding(vertical = 4.dp)
-                        .testTag(tab.testTag)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 48.dp, height = 34.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (selected) {
-                                    Brush.verticalGradient(listOf(ActiveNavGlow, Color(0xFF0E5AD8)))
-                                } else {
-                                    Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) Color.White else Color(0xFFCBD5E1),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = tab.label,
-                        color = if (selected) Color.White else Color(0xFFCBD5E1),
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
                     )
+                )
+        ) {
+            // Top glassy highlight sheen across the navigation bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
+                        )
+                    )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MAIN_TABS.forEach { tab ->
+                    val selected = currentDestination == tab.destination
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.07f else 1f,
+                        animationSpec = spring(stiffness = 500f),
+                        label = "navScale"
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.82f),
+                        label = "navText"
+                    )
+
+                    Surface(
+                        onClick = { onSelect(tab.destination) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        border = if (selected) {
+                            BorderStroke(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.65f),
+                                        Color(0xFF60A5FA).copy(alpha = 0.35f)
+                                    )
+                                )
+                            )
+                        } else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 2.dp)
+                            .heightIn(min = 54.dp)
+                            .testTag(tab.testTag)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (selected) {
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFF4BA8FF),
+                                                Color(0xFF1A73F8),
+                                                Color(0xFF0F56D6)
+                                            )
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                    }
+                                )
+                                .padding(vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.scale(iconScale)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (selected) 30.dp else 26.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) Color.White.copy(alpha = 0.28f)
+                                            else Color.Transparent
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = tab.label,
+                                    color = labelColor,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                                if (selected) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(26.dp)
+                                            .height(2.5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFA5F3FC))
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

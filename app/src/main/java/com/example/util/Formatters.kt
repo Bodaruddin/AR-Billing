@@ -33,6 +33,10 @@ object Formatters {
         return SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(epochMs))
     }
 
+    fun formatShortDate(epochMs: Long): String {
+        return SimpleDateFormat("dd MMM", Locale.ENGLISH).format(Date(epochMs))
+    }
+
     fun formatDateTime(epochMs: Long): String {
         return SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(epochMs))
     }
@@ -50,8 +54,29 @@ object Formatters {
         return cal.timeInMillis
     }
 
+    fun startOfYesterdayEpochMs(): Long {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
     fun startOfMonthEpochMs(): Long {
         val cal = Calendar.getInstance()
+        cal.set(Calendar.DAY_OF_MONTH, 1)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    fun startOfLastMonthEpochMs(): Long {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.MONTH, -1)
         cal.set(Calendar.DAY_OF_MONTH, 1)
         cal.set(Calendar.HOUR_OF_DAY, 0)
         cal.set(Calendar.MINUTE, 0)

@@ -2,34 +2,35 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val RoyalBluePrimary = Color(0xFF1565C0)
+val RoyalBluePrimary = Color(0xFF1A73E8)
 val DeepCobalt = Color(0xFF0A3A8C)
-val HeaderNavyTop = Color(0xFF072B72)
-val HeaderBlueBottom = Color(0xFF1967D2)
-val BottomNavNavy = Color(0xFF051C4A)
-val ActiveNavGlow = Color(0xFF1E78FF)
+val HeaderNavyTop = Color(0xFF07236E)
+val HeaderBlueMid = Color(0xFF104BC2)
+val HeaderBlueBottom = Color(0xFF2377FF)
+val BottomNavNavy = Color(0xFF051D56)
+val ActiveNavGlow = Color(0xFF389BFF)
 
-val CardBlueStart = Color(0xFF1B86FF)
-val CardBlueEnd = Color(0xFF0E5AD8)
+val CardBlueStart = Color(0xFF3FA9FF)
+val CardBlueEnd = Color(0xFF126CFF)
 
-val CardGreenStart = Color(0xFF15C975)
-val CardGreenEnd = Color(0xFF009D58)
+val CardGreenStart = Color(0xFF2BE68A)
+val CardGreenEnd = Color(0xFF00AD62)
 
-val CardPurpleStart = Color(0xFF8C3BF7)
-val CardPurpleEnd = Color(0xFF6119D6)
+val CardPurpleStart = Color(0xFFB35DFF)
+val CardPurpleEnd = Color(0xFF7220ED)
 
-val CardOrangeStart = Color(0xFFFFB21A)
-val CardOrangeEnd = Color(0xFFE67700)
+val CardOrangeStart = Color(0xFFFFC736)
+val CardOrangeEnd = Color(0xFFFF8205)
 
-val CardTealStart = Color(0xFF16CCB8)
-val CardTealEnd = Color(0xFF00988A)
+val CardTealStart = Color(0xFF2CE7D3)
+val CardTealEnd = Color(0xFF00AA99)
 
-val CardRoseStart = Color(0xFFF63C74)
-val CardRoseEnd = Color(0xFFD61955)
+val CardRoseStart = Color(0xFFFF528D)
+val CardRoseEnd = Color(0xFFE31C60)
 
-val LightBackground = Color(0xFFF1F5FB)
+val LightBackground = Color(0xFFEAF3FF)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFE8EEF8)
+val LightSurfaceVariant = Color(0xFFE5F0FF)
 val LightOnSurface = Color(0xFF0F172A)
 val LightOnSurfaceMuted = Color(0xFF64748B)
 

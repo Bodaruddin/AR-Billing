@@ -205,6 +205,19 @@ class ShopRepository(
         enqueueAndSync(updated.userId, "invoices", updated.id, "UPSERT", now)
     }
 
+    suspend fun updateInvoice(
+        invoice: InvoiceEntity,
+        items: List<InvoiceLineItem>
+    ) {
+        dao.updateInvoiceAtomic(invoice, items)
+        syncEngine.triggerBackgroundSync(invoice.userId)
+    }
+
+    suspend fun deleteInvoice(userId: String, invoiceId: String) {
+        dao.deleteInvoiceAtomic(userId, invoiceId)
+        syncEngine.triggerBackgroundSync(userId)
+    }
+
     suspend fun saveExpense(expense: ExpenseEntity) {
         val now = System.currentTimeMillis()
         val updated = expense.copy(updatedAtEpochMs = now)
@@ -233,6 +246,11 @@ class ShopRepository(
 
     suspend fun syncNow(userId: String): Result<Unit> = syncEngine.syncAll(userId)
     suspend fun retryFailedSync(userId: String): Result<Unit> = syncEngine.retryFailedAndSync(userId)
+    suspend fun connectSupabase(userId: String, url: String, anonKey: String): Result<String> =
+        syncEngine.testAndConnectSupabase(userId, url, anonKey)
+    fun disconnectSupabase(userId: String) = syncEngine.disconnectSupabase(userId)
+    fun hasSavedSupabaseCredentials(): Boolean = syncEngine.hasSavedSupabaseCredentials()
+    fun currentSupabaseUrl(): String = syncEngine.currentSupabaseUrl()
 
     suspend fun exportBackupJson(userId: String): String {
         val settings = dao.getShopSettings(userId)

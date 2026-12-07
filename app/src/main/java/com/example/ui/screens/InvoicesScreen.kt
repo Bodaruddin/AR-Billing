@@ -40,11 +40,14 @@ fun InvoicesScreen(
     onBack: () -> Unit,
     onCreateBill: () -> Unit,
     onUpdateTemplate: (InvoiceEntity, String) -> Unit,
-    onRecordPayment: (InvoiceEntity, Double, String) -> Unit
+    onRecordPayment: (InvoiceEntity, Double, String) -> Unit,
+    onEditInvoice: (InvoiceEntity) -> Unit = {},
+    onDeleteInvoice: (InvoiceEntity) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var selectedInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
+    var invoicePendingDelete by remember { mutableStateOf<InvoiceEntity?>(null) }
 
     val filtered = remember(invoices, searchQuery, statusFilter) {
         invoices.filter { inv ->
@@ -141,48 +144,88 @@ fun InvoicesScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(10.dp)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = inv.invoiceNumber,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(inv.customerName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "${Formatters.formatDate(inv.invoiceDateEpochMs)} • ${inv.paymentMethod} • ${if (inv.gstBill) "GST" else "Non-GST"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        Formatters.formatCurrency(inv.grandTotal, settings.currencySymbol),
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
                                     Surface(
-                                        color = statusColor.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(8.dp)
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Text(
-                                            text = if (inv.dueAmount > 0.01) "${inv.paymentStatus} (Due ${Formatters.formatCurrency(inv.dueAmount, settings.currencySymbol)})" else inv.paymentStatus,
-                                            color = statusColor,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            text = inv.invoiceNumber,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(inv.customerName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            "${Formatters.formatDate(inv.invoiceDateEpochMs)} • ${inv.paymentMethod} • ${if (inv.gstBill) "GST" else "Non-GST"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            Formatters.formatCurrency(inv.grandTotal, settings.currencySymbol),
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Surface(
+                                            color = statusColor.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (inv.dueAmount > 0.01) "${inv.paymentStatus} (Due ${Formatters.formatCurrency(inv.dueAmount, settings.currencySymbol)})" else inv.paymentStatus,
+                                                color = statusColor,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { selectedInvoice = inv },
+                                        modifier = Modifier.weight(1f).testTag("view_invoice_${inv.id}"),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("View / Print", fontSize = 12.sp, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onEditInvoice(inv) },
+                                        modifier = Modifier.weight(1f).testTag("edit_invoice_${inv.id}"),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Edit", fontSize = 12.sp, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { invoicePendingDelete = inv },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
+                                        modifier = Modifier.weight(1f).testTag("delete_invoice_${inv.id}"),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Delete", fontSize = 12.sp, maxLines = 1)
                                     }
                                 }
                             }
@@ -200,7 +243,45 @@ fun InvoicesScreen(
             settings = settings,
             onDismiss = { selectedInvoice = null },
             onSwitchTemplate = { newTpl -> onUpdateTemplate(freshInv, newTpl) },
-            onRecordPayment = { amt, method -> onRecordPayment(freshInv, amt, method) }
+            onRecordPayment = { amt, method -> onRecordPayment(freshInv, amt, method) },
+            onEditInvoice = {
+                selectedInvoice = null
+                onEditInvoice(freshInv)
+            },
+            onDeleteInvoice = {
+                selectedInvoice = null
+                onDeleteInvoice(freshInv)
+            }
+        )
+    }
+
+    invoicePendingDelete?.let { inv ->
+        AlertDialog(
+            onDismissRequest = { invoicePendingDelete = null },
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DangerRed) },
+            title = { Text("Delete Invoice ${inv.invoiceNumber}?") },
+            text = {
+                Text(
+                    "Delete bill for ${inv.customerName} (${Formatters.formatCurrency(inv.grandTotal, settings.currencySymbol)})? Product stock, IMEI units, and customer balances will be restored."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteInvoice(inv)
+                        invoicePendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_invoice_button")
+                ) {
+                    Text("Delete Bill")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { invoicePendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
@@ -212,7 +293,9 @@ fun InvoiceDetailDialog(
     initialPaperFormat: String = settings.paperFormat,
     onDismiss: () -> Unit,
     onSwitchTemplate: (String) -> Unit,
-    onRecordPayment: (Double, String) -> Unit
+    onRecordPayment: (Double, String) -> Unit,
+    onEditInvoice: (() -> Unit)? = null,
+    onDeleteInvoice: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var activeTemplateId by remember(invoice.id, invoice.templateId) { mutableStateOf(invoice.templateId) }
@@ -230,6 +313,7 @@ fun InvoiceDetailDialog(
     }
     var showPayDialog by remember { mutableStateOf(false) }
     var showPrintDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -246,7 +330,7 @@ fun InvoiceDetailDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("Invoice ${invoice.invoiceNumber}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
                             "${InvoiceTemplateType.fromId(activeTemplateId).title} • Size: ${PaperFormat.fromKey(activePaperFormat).shortLabel}",
@@ -254,8 +338,26 @@ fun InvoiceDetailDialog(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close invoice preview")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onEditInvoice != null) {
+                            IconButton(
+                                onClick = onEditInvoice,
+                                modifier = Modifier.testTag("detail_edit_invoice_button")
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit bill")
+                            }
+                        }
+                        if (onDeleteInvoice != null) {
+                            IconButton(
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier.testTag("detail_delete_invoice_button")
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bill", tint = DangerRed)
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close invoice preview")
+                        }
                     }
                 }
 
@@ -495,6 +597,36 @@ fun InvoiceDetailDialog(
                 }) { Text("Save Payment") }
             },
             dismissButton = { TextButton(onClick = { showPayDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showDeleteConfirm && onDeleteInvoice != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DangerRed) },
+            title = { Text("Delete Invoice ${invoice.invoiceNumber}?") },
+            text = {
+                Text(
+                    "Delete bill for ${invoice.customerName} (${Formatters.formatCurrency(invoice.grandTotal, settings.currencySymbol)})? Product stock, IMEI units, and customer balances will be restored."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteInvoice()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("detail_confirm_delete_invoice_button")
+                ) {
+                    Text("Delete Bill")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
