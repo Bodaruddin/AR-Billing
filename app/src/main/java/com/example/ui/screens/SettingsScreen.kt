@@ -591,7 +591,7 @@ fun SettingsScreen(
                         onValueChange = { dbUrl = it; errorMsg = null },
                         label = { Text("Supabase Project URL *") },
                         placeholder = { Text("https://xxxxx.supabase.co") },
-                        singleLine = true,
+                        maxLines = 2,
                         modifier = Modifier.fillMaxWidth().testTag("supabase_url_input")
                     )
                     OutlinedTextField(
@@ -599,7 +599,8 @@ fun SettingsScreen(
                         onValueChange = { dbKey = it; errorMsg = null },
                         label = { Text("Supabase Publishable / Anon Key *") },
                         placeholder = { Text("sb_publishable_... or eyJ...") },
-                        singleLine = true,
+                        singleLine = !showKey,
+                        maxLines = if (showKey) 3 else 1,
                         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showKey = !showKey }) {

@@ -65,14 +65,24 @@ object SupabaseConfig {
 
     fun saveRuntimeCredentials(context: Context, projectUrl: String, key: String) {
         init(context)
-        val cleanUrl = projectUrl.trim().trimEnd('/')
-        val cleanKey = key.trim()
+        val cleanUrl = sanitizeInput(projectUrl).trimEnd('/')
+        val cleanKey = sanitizeInput(key)
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_URL, cleanUrl)
             .putString(KEY_ANON, cleanKey)
             .apply()
         _isConfiguredFlow.value = computeConfigured()
+    }
+
+    fun sanitizeInput(value: String): String {
+        return value
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .replace("\uFEFF", "")
+            .replace("\\s+".toRegex(), "")
+            .trim()
     }
 
     fun clearRuntimeCredentials(context: Context) {
@@ -335,6 +345,8 @@ ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.staff_accounts ENABLE ROW LEVEL SECURITY;
 
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+
 DO ${'$'}${'$'}
 DECLARE
     tbl TEXT;
@@ -343,6 +355,7 @@ BEGIN
         'shop_settings','suppliers','products','imei_units','stock_movements',
         'customers','customer_payments','purchases','invoices','expenses','staff_accounts'
     ] LOOP
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO anon, authenticated;', tbl);
         EXECUTE format('DROP POLICY IF EXISTS "allow_anon_rw_%s" ON public.%I;', tbl, tbl);
         EXECUTE format('CREATE POLICY "allow_anon_rw_%s" ON public.%I FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);', tbl, tbl);
     END LOOP;
@@ -375,8 +388,8 @@ class SupabaseSyncClient(
     }
 
     suspend fun testConnection(projectUrl: String, publishableOrAnonKey: String): Result<String> {
-        val cleanUrl = projectUrl.trim().trimEnd('/')
-        val cleanKey = publishableOrAnonKey.trim()
+        val cleanUrl = SupabaseConfig.sanitizeInput(projectUrl).trimEnd('/')
+        val cleanKey = SupabaseConfig.sanitizeInput(publishableOrAnonKey)
         if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
             return Result.failure(IllegalArgumentException("Project URL must start with https://"))
         }
@@ -390,14 +403,43 @@ class SupabaseSyncClient(
         }
         return withContext(Dispatchers.IO) {
             try {
-                val req = Request.Builder()
+                // Step 1: Verify project URL & API key via /auth/v1/settings (independent of SQL table creation or grants)
+                val authReq = Request.Builder()
+                    .url("$cleanUrl/auth/v1/settings")
+                    .get()
+                    .addSupabaseAuth(cleanKey)
+                    .addHeader("Accept", "application/json")
+                    .build()
+
+                client.newCall(authReq).execute().use { authResp ->
+                    val authBody = authResp.body?.string().orEmpty()
+                    if (authResp.code == 401 || authResp.code == 403) {
+                        val detail = extractErrorDetail(authBody)
+                        return@withContext Result.failure(
+                            IOException(
+                                "Authentication failed (${authResp.code})" +
+                                    (if (detail.isNotBlank()) ": $detail" else "") +
+                                    ". Copy the full Publishable Key (sb_publishable_...) from Supabase Settings -> API Keys."
+                            )
+                        )
+                    }
+                    if (!authResp.isSuccessful) {
+                        val detail = extractErrorDetail(authBody)
+                        return@withContext Result.failure(
+                            IOException("Supabase URL/Key check failed (${authResp.code}): $detail")
+                        )
+                    }
+                }
+
+                // Step 2: Check PostgREST table accessibility
+                val restReq = Request.Builder()
                     .url("$cleanUrl/rest/v1/shop_settings?select=id&limit=1")
                     .get()
                     .addSupabaseAuth(cleanKey)
                     .addHeader("Accept", "application/json")
                     .build()
 
-                client.newCall(req).execute().use { resp ->
+                client.newCall(restReq).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     when {
                         resp.isSuccessful -> Result.success("Connected to Supabase! Database ready.")
@@ -405,17 +447,39 @@ class SupabaseSyncClient(
                             body.contains("PGRST205") ||
                             body.contains("does not exist", ignoreCase = true) ||
                             body.contains("Could not find the table", ignoreCase = true) ->
-                            Result.success("Project reachable! Now run the SQL Setup script in Supabase SQL Editor.")
-                        resp.code == 401 || resp.code == 403 ->
-                            Result.failure(IOException("Authentication failed (${resp.code}). Check your Supabase Publishable Key."))
+                            Result.success("Project & Key verified! Now run the SQL Setup script in Supabase SQL Editor.")
+                        resp.code == 401 || resp.code == 403 -> {
+                            val detail = extractErrorDetail(body)
+                            Result.failure(
+                                IOException(
+                                    "Key verified, but database table permission denied (${resp.code})" +
+                                        (if (detail.isNotBlank()) ": $detail" else "") +
+                                        ". Tap 'View SQL Script' and run the updated SQL in Supabase SQL Editor."
+                                )
+                            )
+                        }
                         else ->
-                            Result.failure(IOException("Connection error (${resp.code}): ${body.take(140)}"))
+                            Result.failure(IOException("Database error (${resp.code}): ${extractErrorDetail(body)}"))
                     }
                 }
             } catch (e: Exception) {
                 Result.failure(IOException(e.localizedMessage ?: "Could not reach Supabase server"))
             }
         }
+    }
+
+    private fun extractErrorDetail(rawBody: String): String {
+        if (rawBody.isBlank()) return ""
+        return runCatching {
+            val obj = JSONObject(rawBody)
+            obj.optString("message").ifBlank {
+                obj.optString("error_description").ifBlank {
+                    obj.optString("msg").ifBlank {
+                        obj.optString("hint").ifBlank { rawBody.take(140) }
+                    }
+                }
+            }
+        }.getOrDefault(rawBody.take(140))
     }
 
     fun saveConnection(projectUrl: String, anonKey: String) {
