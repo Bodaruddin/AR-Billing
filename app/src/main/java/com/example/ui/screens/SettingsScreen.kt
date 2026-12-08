@@ -46,6 +46,9 @@ import com.example.data.remote.SyncSummaryState
 import com.example.data.remote.SyncVisualStatus
 import com.example.templates.InvoiceTemplateType
 import com.example.templates.QrAndShareHelper
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -144,12 +147,15 @@ fun SettingsScreen(
             val pendingCount = syncQueue.count { it.status == "PENDING" }
             val failedCount = syncQueue.count { it.status == "FAILED" }
 
+            val isDark = isThemeDark()
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
-                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
+                border = card3DBorder(isDark = isDark, accent = badgeColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .card3DShadow(cornerRadius = 18.dp, isDark = isDark, elevation = 10.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -198,7 +204,7 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isOnline) "Automatic Mode: Online" else "Automatic Mode: Offline",
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp,
                                     color = if (isOnline) SuccessGreen else WarningAmber
                                 )
@@ -209,6 +215,7 @@ fun SettingsScreen(
                                         "Saves offline locally and auto-uploads when internet returns."
                                     },
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -248,7 +255,7 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (supabaseConfigured) "Supabase Database Connected" else "Connect Database",
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.5.sp
                                 )
                                 Text(
@@ -258,6 +265,7 @@ fun SettingsScreen(
                                         "Tap to enter Supabase Project URL & Publishable Key"
                                     },
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -306,11 +314,17 @@ fun SettingsScreen(
 
         // 2. Invoice Templates Studio Banner
         item {
+            val isDark = isThemeDark()
             Surface(
                 onClick = onOpenTemplatesStudio,
                 shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                modifier = Modifier.fillMaxWidth().testTag("open_templates_studio_card")
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                border = card3DBorder(isDark = isDark, accent = MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .card3DShadow(cornerRadius = 18.dp, isDark = isDark, elevation = 10.dp)
+                    .testTag("open_templates_studio_card")
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -327,10 +341,11 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("8 Invoice Templates Studio", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text("8 Invoice Templates Studio", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
                         Text(
                             "Default: ${InvoiceTemplateType.fromId(settings.defaultTemplateId).title} • Format: ${settings.paperFormat}",
                             style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -341,11 +356,15 @@ fun SettingsScreen(
 
         // 3. Appearance (Light / Dark / System Theme)
         item {
+            val isDark = isThemeDark()
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+                border = card3DBorder(isDark = isDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .card3DShadow(cornerRadius = 18.dp, isDark = isDark, elevation = 10.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("App Theme", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
@@ -364,11 +383,15 @@ fun SettingsScreen(
 
         // 4. Shop Profile & Billing Configuration
         item {
+            val isDark = isThemeDark()
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+                border = card3DBorder(isDark = isDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .card3DShadow(cornerRadius = 18.dp, isDark = isDark, elevation = 10.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -383,7 +406,7 @@ fun SettingsScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Image(
-                            painter = if (!logoUri.isNullOrBlank()) rememberAsyncImagePainter(logoUri) else painterResource(id = R.drawable.ic_launcher_art_1796554418545),
+                            painter = if (!logoUri.isNullOrBlank()) rememberAsyncImagePainter(logoUri) else painterResource(id = R.drawable.ic_app_logo),
                             contentDescription = "Shop Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(56.dp).clip(CircleShape).background(Color(0xFF0A3A8C))
@@ -415,7 +438,7 @@ fun SettingsScreen(
                         onClick = {
                             onSaveSettings(
                                 settings.copy(
-                                    shopName = shopName.ifBlank { "AR Mobile Shop" },
+                                    shopName = shopName.ifBlank { "AR Billing" },
                                     tagline = tagline,
                                     phone = phone,
                                     email = email,
@@ -444,11 +467,15 @@ fun SettingsScreen(
 
         // 5. Staff Accounts & Role-Based Permissions
         item {
+            val isDark = isThemeDark()
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+                border = card3DBorder(isDark = isDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .card3DShadow(cornerRadius = 18.dp, isDark = isDark, elevation = 10.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -688,7 +715,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Copy and run this SQL once in your Supabase Dashboard -> SQL Editor to create all 11 tables synced by AR Mobile Shop:",
+                        text = "Copy and run this SQL once in your Supabase Dashboard -> SQL Editor to create all 11 tables synced by AR Billing:",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

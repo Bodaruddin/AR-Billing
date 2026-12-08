@@ -219,8 +219,8 @@ fun AuthScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_launcher_art_1796554418545),
-                        contentDescription = "AR Mobile Shop Logo",
+                        painter = painterResource(id = R.drawable.ic_app_logo),
+                        contentDescription = "AR Billing Logo",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
@@ -229,7 +229,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(18.dp))
 
                 Text(
-                    text = "AR Mobile Shop",
+                    text = "AR Billing",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface

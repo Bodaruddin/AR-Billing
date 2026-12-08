@@ -25,6 +25,9 @@ import com.example.data.local.ExpenseEntity
 import com.example.data.local.ShopSettingsEntity
 import com.example.templates.QrAndShareHelper
 import com.example.templates.ReportExportGenerator
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.CardTealEnd
 import com.example.ui.theme.DangerRed
 import com.example.util.Formatters
@@ -138,11 +141,16 @@ fun ExpensesScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
+            val isDark = isThemeDark()
             // Summary Card
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth()
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                border = card3DBorder(isDark = isDark, accent = MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .card3DShadow(cornerRadius = 18.dp, isDark = isDark, elevation = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -150,17 +158,17 @@ fun ExpensesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Filtered Total (${filteredExpenses.size} items)", style = MaterialTheme.typography.labelMedium)
+                        Text("Filtered Total (${filteredExpenses.size} items)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         Text(
                             Formatters.formatCurrency(totalFiltered, settings.currencySymbol),
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("Today: ${Formatters.formatCurrency(todayTotal, settings.currencySymbol)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Month: ${Formatters.formatCurrency(monthTotal, settings.currencySymbol)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Today: ${Formatters.formatCurrency(todayTotal, settings.currencySymbol)}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Month: ${Formatters.formatCurrency(monthTotal, settings.currencySymbol)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -242,8 +250,10 @@ fun ExpensesScreen(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
-                            modifier = Modifier.fillMaxWidth()
+                            border = card3DBorder(isDark = isDark),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .card3DShadow(cornerRadius = 16.dp, isDark = isDark, elevation = 10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
@@ -272,20 +282,21 @@ fun ExpensesScreen(
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(exp.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                    Text(exp.title, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleSmall)
                                     Text(
                                         "${exp.category} • ${exp.paymentMethod} • ${Formatters.formatDate(exp.expenseDateEpochMs)}",
                                         style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (exp.note.isNotBlank()) {
-                                        Text(exp.note, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(exp.note, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         Formatters.formatCurrency(exp.amount, settings.currencySymbol),
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = DangerRed,
                                         style = MaterialTheme.typography.titleMedium
                                     )

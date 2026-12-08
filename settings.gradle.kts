@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AR Mobile"
+rootProject.name = "AR Billing"
 
 include(":app")

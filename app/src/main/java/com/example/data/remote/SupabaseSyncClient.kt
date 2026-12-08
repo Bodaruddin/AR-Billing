@@ -112,13 +112,13 @@ object SupabaseConfig {
 }
 
 const val SUPABASE_SCHEMA_SQL = """
--- AR Mobile Shop: Supabase PostgreSQL Schema
+-- AR Billing: Supabase PostgreSQL Schema
 -- Run this script once in your Supabase Dashboard -> SQL Editor
 
 CREATE TABLE IF NOT EXISTS public.shop_settings (
     user_id TEXT NOT NULL,
     id TEXT NOT NULL,
-    shop_name TEXT NOT NULL DEFAULT 'AR Mobile Shop',
+    shop_name TEXT NOT NULL DEFAULT 'AR Billing',
     tagline TEXT NOT NULL DEFAULT 'Smart Billing • Smart Business',
     address TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
@@ -635,7 +635,7 @@ class SupabaseSyncClient(
                     ShopSettingsEntity(
                         id = id,
                         userId = userId,
-                        shopName = row.optString("shop_name", "AR Mobile Shop"),
+                        shopName = row.optString("shop_name", "AR Billing"),
                         tagline = row.optString("tagline", "Smart Billing • Smart Business"),
                         address = row.optString("address", ""),
                         phone = row.optString("phone", ""),
@@ -972,7 +972,7 @@ class SupabaseSyncClient(
             JSONObject().apply {
                 put("user_id", userId)
                 put("id", s.id)
-                put("shop_name", s.shopName.take(80).ifBlank { "AR Mobile Shop" })
+                put("shop_name", s.shopName.take(80).ifBlank { "AR Billing" })
                 put("tagline", s.tagline.take(100))
                 put("address", s.address.take(250))
                 put("phone", s.phone.take(30))

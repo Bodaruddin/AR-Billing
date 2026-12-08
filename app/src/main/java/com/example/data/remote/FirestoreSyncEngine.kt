@@ -359,7 +359,7 @@ class FirestoreSyncEngine(
         val payload: Map<String, Any>? = when (collectionName) {
             "shop_settings" -> dao.getShopSettings(userId)?.let { s ->
                 val base = mutableMapOf<String, Any?>(
-                    "shopName" to s.shopName.take(80).ifBlank { "AR Mobile Shop" },
+                    "shopName" to s.shopName.take(80).ifBlank { "AR Billing" },
                     "tagline" to s.tagline.take(100),
                     "address" to s.address.take(250),
                     "phone" to s.phone.take(30),
@@ -714,7 +714,7 @@ class FirestoreSyncEngine(
                         ShopSettingsEntity(
                             id = doc.id,
                             userId = userId,
-                            shopName = (data["shopName"] as? String) ?: "AR Mobile Shop",
+                            shopName = (data["shopName"] as? String) ?: "AR Billing",
                             tagline = (data["tagline"] as? String) ?: "Smart Billing • Smart Business",
                             address = (data["address"] as? String) ?: "",
                             phone = (data["phone"] as? String) ?: "",

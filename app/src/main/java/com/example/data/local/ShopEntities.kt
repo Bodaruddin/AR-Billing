@@ -13,7 +13,7 @@ fun newRecordId(prefix: String = "rec"): String {
 data class ShopSettingsEntity(
     @PrimaryKey val id: String = "default",
     val userId: String = "",
-    val shopName: String = "AR Mobile Shop",
+    val shopName: String = "AR Billing",
     val tagline: String = "Smart Billing • Smart Business",
     val address: String = "MG Road, Bengaluru, Karnataka 560001",
     val phone: String = "9876543210",

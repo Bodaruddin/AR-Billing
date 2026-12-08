@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.*
 import com.example.templates.QrAndShareHelper
 import com.example.templates.ReportExportGenerator
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -221,14 +224,19 @@ fun ReportsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             reportData.kpis.forEach { (label, value) ->
+                val isDark = isThemeDark()
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.weight(1f)
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    border = card3DBorder(isDark = isDark, accent = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .card3DShadow(cornerRadius = 14.dp, isDark = isDark, elevation = 8.dp)
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text(label, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                        Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(value, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
                     }
                 }
             }
@@ -294,7 +302,7 @@ fun ReportsScreen(
                             Text(
                                 text = cell,
                                 fontSize = 12.sp,
-                                fontWeight = if (idx == 0 || idx == row.lastIndex) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (idx == 0 || idx == row.lastIndex) FontWeight.Bold else FontWeight.SemiBold,
                                 color = cellColor,
                                 modifier = Modifier.weight(if (idx == 0) 1.3f else 1f),
                                 maxLines = 2

@@ -288,6 +288,7 @@ private fun ShopAppRoot(
                                     chartPoints = chartPoints,
                                     syncState = syncState,
                                     activeStaff = activeStaff,
+                                    customers = customers,
                                     dueCustomers = customers.filter { it.pendingDues > 0.01 },
                                     onSelectChartRange = viewModel::setChartRange,
                                     onCreateBill = {
@@ -486,8 +487,8 @@ private fun ShopBottomNavigationBar(
 ) {
     Surface(
         color = BottomNavNavy,
-        shadowElevation = 18.dp,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shadowElevation = 16.dp,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.horizontalGradient(
@@ -517,7 +518,7 @@ private fun ShopBottomNavigationBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(18.dp)
+                    .height(12.dp)
                     .background(
                         Brush.verticalGradient(
                             listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
@@ -528,14 +529,14 @@ private fun ShopBottomNavigationBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MAIN_TABS.forEach { tab ->
                     val selected = currentDestination == tab.destination
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.07f else 1f,
+                        targetValue = if (selected) 1.05f else 1f,
                         animationSpec = spring(stiffness = 500f),
                         label = "navScale"
                     )
@@ -546,7 +547,7 @@ private fun ShopBottomNavigationBar(
 
                     Surface(
                         onClick = { onSelect(tab.destination) },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Color.Transparent,
                         border = if (selected) {
                             BorderStroke(
@@ -562,12 +563,12 @@ private fun ShopBottomNavigationBar(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 2.dp)
-                            .heightIn(min = 54.dp)
+                            .height(48.dp)
                             .testTag(tab.testTag)
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .fillMaxSize()
                                 .background(
                                     if (selected) {
                                         Brush.verticalGradient(
@@ -581,7 +582,7 @@ private fun ShopBottomNavigationBar(
                                         Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                                     }
                                 )
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
@@ -591,7 +592,7 @@ private fun ShopBottomNavigationBar(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(if (selected) 30.dp else 26.dp)
+                                        .size(if (selected) 23.dp else 21.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (selected) Color.White.copy(alpha = 0.28f)
@@ -603,27 +604,18 @@ private fun ShopBottomNavigationBar(
                                         imageVector = tab.icon,
                                         contentDescription = tab.label,
                                         tint = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
-                                Spacer(Modifier.height(2.dp))
+                                Spacer(Modifier.height(1.dp))
                                 Text(
                                     text = tab.label,
                                     color = labelColor,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
+                                    lineHeight = 11.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
                                 )
-                                if (selected) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .width(26.dp)
-                                            .height(2.5.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFA5F3FC))
-                                    )
-                                }
                             }
                         }
                     }

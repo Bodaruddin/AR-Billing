@@ -27,6 +27,9 @@ import com.example.data.local.InvoiceEntity
 import com.example.data.local.ShopSettingsEntity
 import com.example.templates.*
 import com.example.ui.components.PrintOptionsDialog
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -136,13 +139,16 @@ fun InvoicesScreen(
                             "PARTIAL" -> WarningAmber
                             else -> DangerRed
                         }
+                        val isDark = isThemeDark()
                         Surface(
                             onClick = { selectedInvoice = inv },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
+                            border = card3DBorder(isDark = isDark),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .card3DShadow(cornerRadius = 16.dp, isDark = isDark, elevation = 10.dp)
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -163,17 +169,18 @@ fun InvoicesScreen(
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(inv.customerName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                        Text(inv.customerName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                         Text(
                                             "${Formatters.formatDate(inv.invoiceDateEpochMs)} • ${inv.paymentMethod} • ${if (inv.gstBill) "GST" else "Non-GST"}",
                                             style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
                                             Formatters.formatCurrency(inv.grandTotal, settings.currencySymbol),
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.ExtraBold,
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                         Surface(
@@ -184,7 +191,7 @@ fun InvoicesScreen(
                                                 text = if (inv.dueAmount > 0.01) "${inv.paymentStatus} (Due ${Formatters.formatCurrency(inv.dueAmount, settings.currencySymbol)})" else inv.paymentStatus,
                                                 color = statusColor,
                                                 fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }

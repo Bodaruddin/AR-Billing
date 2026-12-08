@@ -44,6 +44,11 @@ class ShopRepository(
             )
             dao.upsertShopSettings(settings)
             enqueueAndSync(userId, "shop_settings", settings.id, "UPSERT", now)
+        } else if (existingSettings.shopName == "AR Mobile Shop") {
+            val now = System.currentTimeMillis()
+            val migrated = existingSettings.copy(shopName = "AR Billing", updatedAtEpochMs = now)
+            dao.upsertShopSettings(migrated)
+            enqueueAndSync(userId, "shop_settings", migrated.id, "UPSERT", now)
         }
         val staff = dao.observeStaffAccounts(userId).first()
         if (staff.isEmpty()) {
@@ -261,9 +266,9 @@ class ShopRepository(
         val expenses = dao.observeExpenses(userId).first()
 
         return JSONObject().apply {
-            put("app", "AR Mobile Shop")
+            put("app", "AR Billing")
             put("exportedAt", System.currentTimeMillis())
-            put("shopName", settings?.shopName ?: "AR Mobile Shop")
+            put("shopName", settings?.shopName ?: "AR Billing")
             put("productsCount", products.size)
             put("customersCount", customers.size)
             put("suppliersCount", suppliers.size)

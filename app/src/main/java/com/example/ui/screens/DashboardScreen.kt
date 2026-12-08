@@ -48,6 +48,10 @@ import com.example.R
 import com.example.data.local.*
 import com.example.data.remote.SyncSummaryState
 import com.example.data.remote.SyncVisualStatus
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.inner3DBevel
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ChartPoint
 import com.example.ui.viewmodel.DashboardMetrics
@@ -63,6 +67,7 @@ fun DashboardScreen(
     chartPoints: List<ChartPoint>,
     syncState: SyncSummaryState,
     activeStaff: StaffAccountEntity?,
+    customers: List<CustomerEntity> = emptyList(),
     dueCustomers: List<CustomerEntity>,
     onSelectChartRange: (SalesChartRange) -> Unit,
     onCreateBill: () -> Unit,
@@ -88,9 +93,9 @@ fun DashboardScreen(
     var selectedInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
     var refillProduct by remember { mutableStateOf<ProductEntity?>(null) }
 
-    val isExplicitDark = settings.darkThemeMode == "DARK"
+    val isExplicitDark = isThemeDark()
     val dashboardBg = if (isExplicitDark) DarkBackground else LightBackground
-    val panelBg = if (isExplicitDark) DarkSurface.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.88f)
+    val panelBg = if (isExplicitDark) Color(0xFF131C2E).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.92f)
     val panelBorderBrush = if (isExplicitDark) {
         Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f), Color(0xFF3B82F6).copy(alpha = 0.25f)))
     } else {
@@ -216,7 +221,7 @@ fun DashboardScreen(
                                 painter = if (!settings.logoUri.isNullOrBlank()) {
                                     rememberAsyncImagePainter(settings.logoUri)
                                 } else {
-                                    painterResource(id = R.drawable.ic_launcher_art_1796554418545)
+                                    painterResource(id = R.drawable.ic_app_logo)
                                 },
                                 contentDescription = "${settings.shopName} Logo",
                                 modifier = Modifier.fillMaxSize().clip(CircleShape),
@@ -230,15 +235,16 @@ fun DashboardScreen(
                             Text(
                                 text = settings.shopName,
                                 color = Color.White,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 fontSize = 18.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = settings.tagline,
-                                color = Color.White.copy(alpha = 0.88f),
+                                color = Color.White.copy(alpha = 0.90f),
                                 fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 fontStyle = FontStyle.Italic,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -334,23 +340,21 @@ fun DashboardScreen(
                         }
                     }
 
-                    // Frosted Shining Glass Welcome Banner
+                    // Frosted Shining Glass Welcome Banner (3D)
                     Surface(
                         onClick = onOpenStaffSwitcher,
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF1442A6).copy(alpha = 0.42f),
-                        border = BorderStroke(
-                            1.2.dp,
-                            Brush.linearGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.62f),
-                                    Color(0xFF93C5FD).copy(alpha = 0.25f),
-                                    Color.White.copy(alpha = 0.48f)
-                                )
+                        color = Color(0xFF1442A6).copy(alpha = 0.46f),
+                        border = card3DBorder(isDark = true, isColoredCard = true),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .card3DShadow(
+                                cornerRadius = 16.dp,
+                                isDark = true,
+                                elevation = 10.dp,
+                                glowColor = Color(0xFF0A2463)
                             )
-                        ),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.fillMaxWidth().testTag("dashboard_welcome_banner")
+                            .testTag("dashboard_welcome_banner")
                     ) {
                         Box(
                             modifier = Modifier
@@ -381,15 +385,16 @@ fun DashboardScreen(
                                         "Welcome Back!"
                                     },
                                     color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Manage your shop with ease",
-                                    color = Color.White.copy(alpha = 0.86f),
+                                    color = Color.White.copy(alpha = 0.92f),
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
                                     fontStyle = FontStyle.Italic,
                                     maxLines = 1
                                 )
@@ -473,13 +478,19 @@ fun DashboardScreen(
                                 onClick = onRecordExpense,
                                 modifier = Modifier.weight(1f).testTag("kpi_total_expenses")
                             )
+                            val customerCardSub = when {
+                                metrics.dueCustomersCount > 0 -> "${metrics.dueCustomersCount} Due • ${metrics.totalCustomersCount} Total"
+                                metrics.totalCustomersCount > 0 -> "${metrics.totalCustomersCount} Customer${if (metrics.totalCustomersCount == 1) "" else "s"}"
+                                else -> "0 Customers"
+                            }
                             KpiGradientCard(
                                 title = "Customer Dues",
                                 value = Formatters.formatCurrency(metrics.customerDues, cur),
                                 growthPct = null,
+                                subtitle = customerCardSub,
                                 icon = Icons.Rounded.Groups,
                                 colors = listOf(CardRoseStart, CardRoseEnd),
-                                showBars = false,
+                                showBars = true,
                                 showChevron = true,
                                 onClick = onViewCustomers,
                                 modifier = Modifier.weight(1f).testTag("kpi_customer_dues")
@@ -490,23 +501,21 @@ fun DashboardScreen(
             }
         }
 
-        // 2. Sales Overview Glassy Rounded Analytics Card
+        // 2. Sales Overview Glassy Rounded Analytics Card (3D)
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = panelBg,
-                border = BorderStroke(1.2.dp, panelBorderBrush),
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                border = card3DBorder(isDark = isExplicitDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .card3DShadow(cornerRadius = 20.dp, isDark = isExplicitDark, elevation = 12.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
-                            )
-                        )
+                        .inner3DBevel(isDark = isExplicitDark)
                 ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(
@@ -524,7 +533,7 @@ fun DashboardScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 "Sales Overview",
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp,
                                 color = panelText
                             )
@@ -551,7 +560,7 @@ fun DashboardScreen(
                                             text = range.label,
                                             color = if (selected) Color.White else panelMuted,
                                             fontSize = 10.5.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                         )
                                     }
@@ -583,22 +592,20 @@ fun DashboardScreen(
                     .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left: Stock Status (Glassy)
+                // Left: Stock Status (Glassy 3D)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = panelBg,
-                    border = BorderStroke(1.2.dp, panelBorderBrush),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
+                    border = card3DBorder(isDark = isExplicitDark),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .card3DShadow(cornerRadius = 20.dp, isDark = isExplicitDark, elevation = 12.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
-                                )
-                            )
+                            .inner3DBevel(isDark = isExplicitDark)
                             .padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -617,7 +624,7 @@ fun DashboardScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     "Stock Status",
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     fontSize = 12.5.sp,
                                     color = panelText,
                                     maxLines = 1
@@ -634,7 +641,7 @@ fun DashboardScreen(
                                     text = "View All",
                                     color = CardBlueEnd,
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowForward,
@@ -672,18 +679,20 @@ fun DashboardScreen(
                     }
                 }
 
-                // Right: Grow Your Business Shining Glassy Promo Banner
+                // Right: Grow Your Business Shining Glassy Promo Banner (3D)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color.Transparent,
-                    border = BorderStroke(
-                        1.2.dp,
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.22f))
+                    border = card3DBorder(isDark = isExplicitDark, isColoredCard = true),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .card3DShadow(
+                            cornerRadius = 20.dp,
+                            isDark = isExplicitDark,
+                            elevation = 12.dp,
+                            glowColor = Color(0xFF4F16CC)
                         )
-                    ),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
                     Box(
                         modifier = Modifier
@@ -750,15 +759,16 @@ fun DashboardScreen(
                                 Text(
                                     text = "Grow Your\nBusiness",
                                     color = Color.White,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     fontSize = 14.5.sp,
                                     lineHeight = 17.sp
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = "with ${settings.shopName}",
-                                    color = Color.White.copy(alpha = 0.92f),
+                                    color = Color.White.copy(alpha = 0.94f),
                                     fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
                                     fontStyle = FontStyle.Italic,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -779,7 +789,7 @@ fun DashboardScreen(
                                     Text(
                                         text = "Start Billing",
                                         color = Color(0xFF0A2E7A),
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         fontSize = 10.sp,
                                         maxLines = 1
                                     )
@@ -798,22 +808,20 @@ fun DashboardScreen(
             }
         }
 
-        // 4. Quick Actions Full-Width Frosted Glass Container
+        // 4. Quick Actions Full-Width Frosted Glass Container (3D)
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = panelBg,
-                border = BorderStroke(1.2.dp, panelBorderBrush),
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                border = card3DBorder(isDark = isExplicitDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .card3DShadow(cornerRadius = 20.dp, isDark = isExplicitDark, elevation = 12.dp)
             ) {
                 Column(
                     modifier = Modifier
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
-                            )
-                        )
+                        .inner3DBevel(isDark = isExplicitDark)
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
                     Row(
@@ -831,7 +839,7 @@ fun DashboardScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 "Quick Actions",
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp,
                                 color = panelText
                             )
@@ -846,7 +854,7 @@ fun DashboardScreen(
                             Text(
                                 "View All",
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = CardBlueEnd
                             )
                             Spacer(Modifier.width(2.dp))
@@ -914,22 +922,20 @@ fun DashboardScreen(
                     .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left: Recent Invoices (latest 3)
+                // Left: Recent Invoices (latest 3) (3D)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = panelBg,
-                    border = BorderStroke(1.2.dp, panelBorderBrush),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
+                    border = card3DBorder(isDark = isExplicitDark),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .card3DShadow(cornerRadius = 20.dp, isDark = isExplicitDark, elevation = 12.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
-                                )
-                            )
+                            .inner3DBevel(isDark = isExplicitDark)
                             .padding(10.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -948,7 +954,7 @@ fun DashboardScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     "Recent Invoices",
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     fontSize = 11.5.sp,
                                     color = panelText,
                                     maxLines = 1,
@@ -966,7 +972,7 @@ fun DashboardScreen(
                                     text = "View All",
                                     color = CardBlueEnd,
                                     fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowForward,
@@ -987,6 +993,7 @@ fun DashboardScreen(
                                 Text(
                                     text = "No bills yet.\nTap Start Billing.",
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
                                     color = panelMuted,
                                     textAlign = TextAlign.Center
                                 )
@@ -1035,7 +1042,7 @@ fun DashboardScreen(
                                                 Text(
                                                     inv.customerName,
                                                     fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontWeight = FontWeight.Bold,
                                                     color = panelText,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -1044,6 +1051,7 @@ fun DashboardScreen(
                                                 Text(
                                                     "${Formatters.formatShortDate(inv.invoiceDateEpochMs)} • ${Formatters.formatCurrency(inv.grandTotal, cur)}",
                                                     fontSize = 8.3.sp,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = panelMuted,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -1071,22 +1079,20 @@ fun DashboardScreen(
                     }
                 }
 
-                // Right: Low Stock Alert
+                // Right: Low Stock Alert (3D)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = panelBg,
-                    border = BorderStroke(1.2.dp, panelBorderBrush),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
+                    border = card3DBorder(isDark = isExplicitDark),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .card3DShadow(cornerRadius = 20.dp, isDark = isExplicitDark, elevation = 12.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = if (isExplicitDark) 0.05f else 0.72f), Color.Transparent)
-                                )
-                            )
+                            .inner3DBevel(isDark = isExplicitDark)
                             .padding(10.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1100,7 +1106,7 @@ fun DashboardScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 "Low Stock Alert",
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 fontSize = 12.sp,
                                 color = panelText,
                                 maxLines = 1,
@@ -1132,7 +1138,7 @@ fun DashboardScreen(
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         "All Stock Healthy",
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         fontSize = 11.5.sp,
                                         color = SuccessGreen,
                                         maxLines = 1
@@ -1140,6 +1146,7 @@ fun DashboardScreen(
                                     Text(
                                         "${metrics.totalStockUnits} total units",
                                         fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
                                         color = panelMuted
                                     )
                                 }
@@ -1196,6 +1203,176 @@ fun DashboardScreen(
                                     modifier = Modifier.fillMaxWidth().height(34.dp).testTag("low_stock_refill_button")
                                 ) {
                                     Text("Refill Stock", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Customers Overview Card
+        item {
+            val sortedCustomers = remember(customers) {
+                customers.sortedWith(
+                    compareByDescending<CustomerEntity> { it.pendingDues > 0.01 }
+                        .thenByDescending { it.pendingDues }
+                        .thenByDescending { it.updatedAtEpochMs }
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = panelBg,
+                border = card3DBorder(isDark = isExplicitDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .card3DShadow(cornerRadius = 20.dp, isDark = isExplicitDark, elevation = 12.dp)
+                    .testTag("dashboard_customers_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .inner3DBevel(isDark = isExplicitDark)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Groups,
+                                contentDescription = null,
+                                tint = CardRoseEnd,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Customers (${customers.size})",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.5.sp,
+                                color = panelText
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onViewCustomers)
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "View All",
+                                color = CardBlueEnd,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = CardBlueEnd,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+
+                    if (sortedCustomers.isEmpty()) {
+                        Surface(
+                            color = subRowBg,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "No customers added yet.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = panelMuted
+                                )
+                                TextButton(onClick = onAddCustomer) {
+                                    Text("Add Customer", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        sortedCustomers.take(3).forEach { cust ->
+                            val hasDue = cust.pendingDues > 0.01
+                            val badgeColor = if (hasDue) DangerRed else SuccessGreen
+                            val badgeText = if (hasDue) {
+                                "Due ${Formatters.formatCurrency(cust.pendingDues, cur)}"
+                            } else {
+                                "Settled"
+                            }
+                            Surface(
+                                onClick = onViewCustomers,
+                                color = subRowBg,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(CardRoseStart.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = cust.name.firstOrNull()?.uppercase() ?: "C",
+                                            color = CardRoseEnd,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cust.name,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = panelText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                if (cust.phone.isNotBlank()) {
+                                                    append(cust.phone)
+                                                    append(" • ")
+                                                }
+                                                append("Bought ${Formatters.formatCurrency(cust.totalPurchases, cur)}")
+                                            },
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = panelMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        color = badgeColor.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            color = badgeColor,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1422,6 +1599,7 @@ private fun KpiGradientCard(
     title: String,
     value: String,
     growthPct: Int?,
+    subtitle: String? = null,
     icon: ImageVector,
     colors: List<Color>,
     showTrendLine: Boolean = false,
@@ -1438,37 +1616,29 @@ private fun KpiGradientCard(
         label = "kpiScale"
     )
 
+    val isDark = isThemeDark()
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
-        border = BorderStroke(
-            1.2.dp,
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.72f),
-                    Color.White.copy(alpha = 0.20f),
-                    Color.White.copy(alpha = 0.45f)
-                )
+        border = card3DBorder(isDark = isDark, isColoredCard = true),
+        modifier = modifier
+            .height(82.dp)
+            .scale(scale)
+            .card3DShadow(
+                cornerRadius = 16.dp,
+                isDark = isDark,
+                elevation = 12.dp,
+                glowColor = colors.lastOrNull()
             )
-        ),
-        shadowElevation = 7.dp,
-        modifier = modifier.height(82.dp).scale(scale)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.linearGradient(colors))
+                .inner3DBevel(isDark = isDark, isColoredCard = true)
                 .drawBehind {
-                    // Glossy crystal-glass top highlight & diagonal specular reflection
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                            startY = 0f,
-                            endY = size.height * 0.55f
-                        )
-                    )
                     val shinePath = Path().apply {
                         moveTo(0f, 0f)
                         lineTo(size.width * 0.52f, 0f)
@@ -1479,7 +1649,7 @@ private fun KpiGradientCard(
                     drawPath(
                         path = shinePath,
                         brush = Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)
+                            listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)
                         )
                     )
                 }
@@ -1544,9 +1714,9 @@ private fun KpiGradientCard(
                 ) {
                     Text(
                         text = title,
-                        color = Color.White.copy(alpha = 0.94f),
+                        color = Color.White.copy(alpha = 0.96f),
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 12.sp
@@ -1554,7 +1724,7 @@ private fun KpiGradientCard(
                     Text(
                         text = value,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1567,26 +1737,38 @@ private fun KpiGradientCard(
                         val pctColor = when {
                             isDown -> Color(0xFFFECACA)
                             growthPct > 0 -> Color(0xFFBBF7D0)
-                            else -> Color.White.copy(alpha = 0.86f)
+                            else -> Color.White.copy(alpha = 0.90f)
                         }
                         Text(
                             text = "$arrow $sign$growthPct%",
                             color = pctColor,
                             fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            lineHeight = 12.sp
+                        )
+                    } else if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = Color.White.copy(alpha = 0.95f),
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             lineHeight = 12.sp
                         )
                     }
                 }
-                if (showChevron) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            }
+            if (showChevron) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(16.dp)
+                )
             }
         }
     }
@@ -1608,33 +1790,28 @@ private fun QuickActionSquare(
         label = "qaScale"
     )
 
+    val isDark = isThemeDark()
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = Color.Transparent,
-        border = BorderStroke(
-            1.2.dp,
-            Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.20f))
+        border = card3DBorder(isDark = isDark, isColoredCard = true),
+        modifier = modifier
+            .height(80.dp)
+            .scale(scale)
+            .card3DShadow(
+                cornerRadius = 14.dp,
+                isDark = isDark,
+                elevation = 10.dp,
+                glowColor = colors.lastOrNull()
             )
-        ),
-        shadowElevation = 5.dp,
-        modifier = modifier.height(80.dp).scale(scale)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(colors))
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
-                            startY = 0f,
-                            endY = size.height * 0.52f
-                        )
-                    )
-                }
+                .inner3DBevel(isDark = isDark, isColoredCard = true)
                 .padding(horizontal = 3.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -1655,7 +1832,7 @@ private fun QuickActionSquare(
                 color = Color.White,
                 fontSize = 9.5.sp,
                 lineHeight = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 maxLines = 2
             )
@@ -1707,9 +1884,9 @@ private fun SalesInteractiveAreaChart(
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.End
                 ) {
-                    Text(Formatters.formatCompactCurrency(maxVal, ""), fontSize = 9.sp, color = labelColor, maxLines = 1)
-                    Text(Formatters.formatCompactCurrency(maxVal / 2.0, ""), fontSize = 9.sp, color = labelColor, maxLines = 1)
-                    Text("0k", fontSize = 9.sp, color = labelColor, maxLines = 1)
+                    Text(Formatters.formatCompactCurrency(maxVal, ""), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = labelColor, maxLines = 1)
+                    Text(Formatters.formatCompactCurrency(maxVal / 2.0, ""), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = labelColor, maxLines = 1)
+                    Text("0k", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = labelColor, maxLines = 1)
                 }
 
                 Box(
@@ -1862,7 +2039,7 @@ private fun SalesInteractiveAreaChart(
                     Text(
                         text = pt.label,
                         fontSize = 10.sp,
-                        fontWeight = if (idx == safeIdx) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = FontWeight.Bold,
                         color = if (idx == safeIdx) CardBlueEnd else labelColor
                     )
                 }
@@ -1921,7 +2098,7 @@ private fun StockDonutRing(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "${animatedPct.toInt()}%",
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 fontSize = 15.5.sp,
                 color = textColor,
                 lineHeight = 17.sp
@@ -1929,6 +2106,7 @@ private fun StockDonutRing(
             Text(
                 "In Stock",
                 fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
                 color = mutedColor,
                 lineHeight = 10.sp
             )
@@ -1958,7 +2136,7 @@ private fun StockLegendDot(
                 label,
                 fontSize = 9.5.sp,
                 lineHeight = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = textColor,
                 maxLines = 1,
                 softWrap = false
@@ -1967,6 +2145,7 @@ private fun StockLegendDot(
                 "($count)",
                 fontSize = 9.sp,
                 lineHeight = 10.5.sp,
+                fontWeight = FontWeight.Bold,
                 color = mutedColor,
                 maxLines = 1
             )

@@ -249,7 +249,7 @@ object ThermalBluetoothPrinter {
         out.write("$sep\n".toByteArray(Charsets.US_ASCII))
         out.write(byteArrayOf(0x1B, 0x61, 0x00)) // left
         out.write("Paper Width: ${widthMm}mm ($cols cols)\n".toByteArray(Charsets.US_ASCII))
-        out.write("Printer Ready for AR Mobile\n".toByteArray(Charsets.US_ASCII))
+        out.write("Printer Ready for AR Billing\n".toByteArray(Charsets.US_ASCII))
         out.write("$sep\n\n\n".toByteArray(Charsets.US_ASCII))
         return out.toByteArray()
     }

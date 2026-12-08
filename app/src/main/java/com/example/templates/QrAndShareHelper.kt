@@ -36,12 +36,12 @@ object QrAndShareHelper {
         sizePx: Int = 260
     ): Bitmap? {
         val payload = if (upiId.isNotBlank()) {
-            val pn = URLEncoder.encode(shopName.ifBlank { "AR Mobile Shop" }, "UTF-8")
+            val pn = URLEncoder.encode(shopName.ifBlank { "AR Billing" }, "UTF-8")
             val tn = URLEncoder.encode("Invoice $invoiceNumber", "UTF-8")
             val am = String.format(java.util.Locale.US, "%.2f", amount.coerceAtLeast(0.0))
             "upi://pay?pa=${upiId.trim()}&pn=$pn&tn=$tn&am=$am&cu=INR"
         } else {
-            "INVOICE:$invoiceNumber|SHOP:${shopName.ifBlank { "AR Mobile Shop" }}|AMT:${String.format(java.util.Locale.US, "%.2f", amount)}"
+            "INVOICE:$invoiceNumber|SHOP:${shopName.ifBlank { "AR Billing" }}|AMT:${String.format(java.util.Locale.US, "%.2f", amount)}"
         }
         return runCatching {
             val hints = mapOf(EncodeHintType.MARGIN to 1)

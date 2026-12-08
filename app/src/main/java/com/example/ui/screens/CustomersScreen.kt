@@ -32,6 +32,9 @@ import com.example.templates.QrAndShareHelper
 import com.example.templates.ReportExportGenerator
 import com.example.templates.ThermalBluetoothPrinter
 import com.example.ui.components.PrintOptionsDialog
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.util.Formatters
@@ -125,28 +128,32 @@ fun CustomersScreen(
                 contentPadding = PaddingValues(bottom = 96.dp)
             ) {
                 items(filtered, key = { it.id }) { cust ->
+                    val isDark = isThemeDark()
                     Surface(
                         onClick = { selectedCustomer = cust },
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                        modifier = Modifier.fillMaxWidth()
+                        border = card3DBorder(isDark = isDark),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .card3DShadow(cornerRadius = 16.dp, isDark = isDark, elevation = 10.dp)
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(cust.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                if (cust.phone.isNotBlank()) Text(cust.phone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(cust.name, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
+                                if (cust.phone.isNotBlank()) Text(cust.phone, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
                                     "Total Bought: ${Formatters.formatCurrency(cust.totalPurchases, settings.currencySymbol)} • Paid: ${Formatters.formatCurrency(cust.totalPaid, settings.currencySymbol)}",
                                     fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
                                     if (cust.pendingDues > 0.01) "Due ${Formatters.formatCurrency(cust.pendingDues, settings.currencySymbol)}" else "Settled",
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = if (cust.pendingDues > 0.01) DangerRed else SuccessGreen,
                                     fontSize = 13.5.sp
                                 )

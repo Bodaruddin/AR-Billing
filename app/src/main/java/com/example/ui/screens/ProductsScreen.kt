@@ -36,6 +36,9 @@ import com.example.data.local.*
 import com.example.templates.BarcodeLabelGenerator
 import com.example.ui.components.BarcodeLabelDialog
 import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.components.card3DBorder
+import com.example.ui.components.card3DShadow
+import com.example.ui.components.isThemeDark
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -163,12 +166,15 @@ fun ProductsScreen(
                             val profitPerUnit = prod.sellingPrice - prod.purchasePrice
                             val isLow = prod.stockQty in 1..prod.minStockAlert
                             val isOut = prod.stockQty <= 0
+                            val isDark = isThemeDark()
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 2.dp,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                                modifier = Modifier.fillMaxWidth()
+                                border = card3DBorder(isDark = isDark),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .card3DShadow(cornerRadius = 16.dp, isDark = isDark, elevation = 10.dp)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -189,22 +195,24 @@ fun ProductsScreen(
                                         }
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(prod.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                            Text(prod.name, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
                                             Text(
                                                 listOf(prod.brand, prod.model, prod.category).filter { it.isNotBlank() }.joinToString(" • "),
                                                 style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
                                                 "Sell: ${Formatters.formatCurrency(prod.sellingPrice, settings.currencySymbol)}  |  Cost: ${Formatters.formatCurrency(prod.purchasePrice, settings.currencySymbol)}  |  Margin: ${Formatters.formatCurrency(profitPerUnit, settings.currencySymbol)}",
                                                 fontSize = 11.5.sp,
                                                 color = SuccessGreen,
-                                                fontWeight = FontWeight.Medium
+                                                fontWeight = FontWeight.Bold
                                             )
                                             if (prod.barcode.isNotBlank()) {
                                                 Text(
                                                     "Barcode: ${prod.barcode}",
                                                     fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
@@ -276,19 +284,23 @@ fun ProductsScreen(
                         contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
                         items(filteredImeis, key = { it.id }) { u ->
+                            val isDark = isThemeDark()
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 2.dp,
-                                modifier = Modifier.fillMaxWidth()
+                                border = card3DBorder(isDark = isDark),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .card3DShadow(cornerRadius = 14.dp, isDark = isDark, elevation = 8.dp)
                             ) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(u.productName, fontWeight = FontWeight.Bold)
-                                        if (u.imei1.isNotBlank()) Text("IMEI 1: ${u.imei1}", fontSize = 12.sp)
-                                        if (u.imei2.isNotBlank()) Text("IMEI 2: ${u.imei2}", fontSize = 12.sp)
-                                        if (u.serialNumber.isNotBlank()) Text("S/N: ${u.serialNumber}", fontSize = 12.sp)
-                                        Text("Warranty: ${u.warrantyMonths} Months", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(u.productName, fontWeight = FontWeight.ExtraBold)
+                                        if (u.imei1.isNotBlank()) Text("IMEI 1: ${u.imei1}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        if (u.imei2.isNotBlank()) Text("IMEI 2: ${u.imei2}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        if (u.serialNumber.isNotBlank()) Text("S/N: ${u.serialNumber}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Warranty: ${u.warrantyMonths} Months", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Surface(
                                         color = if (u.status == "IN_STOCK") SuccessGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primaryContainer,
@@ -318,17 +330,21 @@ fun ProductsScreen(
                         contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
                         items(stockMovements, key = { it.id }) { m ->
+                            val isDark = isThemeDark()
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 2.dp,
-                                modifier = Modifier.fillMaxWidth()
+                                border = card3DBorder(isDark = isDark),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .card3DShadow(cornerRadius = 14.dp, isDark = isDark, elevation = 8.dp)
                             ) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(m.productName, fontWeight = FontWeight.Bold)
-                                        Text("${m.movementType} • ${m.note}", style = MaterialTheme.typography.bodySmall)
-                                        Text(Formatters.formatDateTime(m.timestampEpochMs), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(m.productName, fontWeight = FontWeight.ExtraBold)
+                                        Text("${m.movementType} • ${m.note}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Text(Formatters.formatDateTime(m.timestampEpochMs), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Text(
                                         text = if (m.quantityDelta >= 0) "+${m.quantityDelta}" else "${m.quantityDelta}",
