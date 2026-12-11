@@ -123,6 +123,15 @@ interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPurchases(purchases: List<PurchaseEntity>)
 
+    @Query("DELETE FROM purchases WHERE userId = :userId AND id = :purchaseId")
+    suspend fun deletePurchase(userId: String, purchaseId: String)
+
+    @Query("SELECT * FROM imei_units WHERE userId = :userId AND purchaseId = :purchaseId")
+    suspend fun getImeiUnitsByPurchaseId(userId: String, purchaseId: String): List<ImeiUnitEntity>
+
+    @Query("DELETE FROM imei_units WHERE userId = :userId AND purchaseId = :purchaseId")
+    suspend fun deleteImeiUnitsByPurchaseId(userId: String, purchaseId: String)
+
     // --- Invoices ---
     @Query("SELECT * FROM invoices WHERE userId = :userId ORDER BY invoiceDateEpochMs DESC")
     fun observeInvoices(userId: String): Flow<List<InvoiceEntity>>
@@ -740,7 +749,6 @@ interface ShopDao {
     ) {
         val userId = purchase.userId
         val now = purchase.updatedAtEpochMs
-        val isReturn = purchase.purchaseType == "RETURN"
         val syncBatch = mutableListOf<SyncQueueEntity>()
 
         upsertPurchase(purchase)
@@ -753,6 +761,169 @@ interface ShopDao {
             createdAtEpochMs = now,
             updatedAtEpochMs = now
         )
+
+        applyPurchaseEffects(purchase, items, now, syncBatch)
+        enqueueSyncItems(syncBatch)
+    }
+
+    @Transaction
+    suspend fun updatePurchaseAtomic(
+        purchase: PurchaseEntity,
+        items: List<PurchaseLineItem>
+    ) {
+        val userId = purchase.userId
+        val now = purchase.updatedAtEpochMs
+        val syncBatch = mutableListOf<SyncQueueEntity>()
+        val oldPurchase = getPurchaseById(userId, purchase.id)
+
+        if (oldPurchase != null) {
+            revertPurchaseEffects(oldPurchase, now, syncBatch)
+        }
+
+        upsertPurchase(purchase)
+        syncBatch += SyncQueueEntity(
+            key = "purchases:${purchase.id}",
+            userId = userId,
+            collectionName = "purchases",
+            documentId = purchase.id,
+            operation = "UPSERT",
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+
+        applyPurchaseEffects(purchase, items, now, syncBatch)
+        enqueueSyncItems(syncBatch)
+    }
+
+    @Transaction
+    suspend fun deletePurchaseAtomic(
+        userId: String,
+        purchaseId: String
+    ) {
+        val oldPurchase = getPurchaseById(userId, purchaseId) ?: return
+        val now = System.currentTimeMillis()
+        val syncBatch = mutableListOf<SyncQueueEntity>()
+
+        revertPurchaseEffects(oldPurchase, now, syncBatch)
+        deletePurchase(userId, purchaseId)
+        syncBatch += SyncQueueEntity(
+            key = "purchases:$purchaseId",
+            userId = userId,
+            collectionName = "purchases",
+            documentId = purchaseId,
+            operation = "DELETE",
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+        enqueueSyncItems(syncBatch)
+    }
+
+    private suspend fun revertPurchaseEffects(
+        oldPurchase: PurchaseEntity,
+        now: Long,
+        syncBatch: MutableList<SyncQueueEntity>
+    ) {
+        val userId = oldPurchase.userId
+        val wasReturn = oldPurchase.purchaseType == "RETURN"
+        val oldItems = LineItemJsonCodec.decodePurchaseItems(oldPurchase.itemsJson)
+
+        for (item in oldItems) {
+            val product = getProductById(userId, item.productId)
+            if (product != null) {
+                val reverseDelta = if (wasReturn) item.qty else -item.qty
+                val restoredQty = (product.stockQty + reverseDelta).coerceAtLeast(0)
+                upsertProduct(product.copy(stockQty = restoredQty, updatedAtEpochMs = now))
+                syncBatch += SyncQueueEntity(
+                    key = "products:${product.id}",
+                    userId = userId,
+                    collectionName = "products",
+                    documentId = product.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+
+        val oldImeis = getImeiUnitsByPurchaseId(userId, oldPurchase.id)
+        if (oldImeis.isNotEmpty()) {
+            deleteImeiUnitsByPurchaseId(userId, oldPurchase.id)
+            for (unit in oldImeis) {
+                syncBatch += SyncQueueEntity(
+                    key = "imei_units:${unit.id}",
+                    userId = userId,
+                    collectionName = "imei_units",
+                    documentId = unit.id,
+                    operation = "DELETE",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+
+        val oldMovements = getStockMovementsByReference(userId, oldPurchase.id)
+        if (oldMovements.isNotEmpty()) {
+            deleteStockMovementsByReference(userId, oldPurchase.id)
+            for (mov in oldMovements) {
+                syncBatch += SyncQueueEntity(
+                    key = "stock_movements:${mov.id}",
+                    userId = userId,
+                    collectionName = "stock_movements",
+                    documentId = mov.id,
+                    operation = "DELETE",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+
+        if (oldPurchase.supplierId.isNotBlank()) {
+            val supplier = getSupplierById(userId, oldPurchase.supplierId)
+            if (supplier != null) {
+                val restoredPurchased = if (wasReturn) {
+                    supplier.totalPurchased + oldPurchase.totalAmount
+                } else {
+                    (supplier.totalPurchased - oldPurchase.totalAmount).coerceAtLeast(0.0)
+                }
+                val restoredPaid = if (wasReturn) {
+                    supplier.totalPaid
+                } else {
+                    (supplier.totalPaid - oldPurchase.paidAmount).coerceAtLeast(0.0)
+                }
+                val restoredOutstanding = if (wasReturn) {
+                    supplier.outstandingBalance + oldPurchase.totalAmount
+                } else {
+                    (supplier.outstandingBalance - oldPurchase.dueAmount).coerceAtLeast(0.0)
+                }
+                upsertSupplier(
+                    supplier.copy(
+                        totalPurchased = restoredPurchased,
+                        totalPaid = restoredPaid,
+                        outstandingBalance = restoredOutstanding,
+                        updatedAtEpochMs = now
+                    )
+                )
+                syncBatch += SyncQueueEntity(
+                    key = "suppliers:${supplier.id}",
+                    userId = userId,
+                    collectionName = "suppliers",
+                    documentId = supplier.id,
+                    operation = "UPSERT",
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now
+                )
+            }
+        }
+    }
+
+    private suspend fun applyPurchaseEffects(
+        purchase: PurchaseEntity,
+        items: List<PurchaseLineItem>,
+        now: Long,
+        syncBatch: MutableList<SyncQueueEntity>
+    ) {
+        val userId = purchase.userId
+        val isReturn = purchase.purchaseType == "RETURN"
 
         for (item in items) {
             val product = getProductById(userId, item.productId)
@@ -817,7 +988,7 @@ interface ShopDao {
                     unitPrice = item.unitCost,
                     referenceId = purchase.id,
                     note = "${purchase.purchaseType} ${purchase.purchaseNumber} (${purchase.supplierName})",
-                    timestampEpochMs = now
+                    timestampEpochMs = purchase.purchaseDateEpochMs
                 )
                 upsertStockMovement(mov)
                 syncBatch += SyncQueueEntity(
@@ -867,8 +1038,6 @@ interface ShopDao {
                 updatedAtEpochMs = now
             )
         }
-
-        enqueueSyncItems(syncBatch)
     }
 
     @Query("UPDATE shop_settings SET userId = :toUserId WHERE userId = :fromUserId")

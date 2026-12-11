@@ -57,7 +57,10 @@ fun ProductsScreen(
     onQuickRefill: (ProductEntity, Int) -> Unit,
     onAddImei: (ProductEntity, String, String, String) -> Unit,
     onSaveSupplier: (SupplierEntity) -> Unit,
-    onRecordPurchase: (SupplierEntity, List<PurchaseLineItem>, Double, String, Boolean, String) -> Unit
+    onDeleteSupplier: (String) -> Unit,
+    onRecordPurchase: (SupplierEntity, List<PurchaseLineItem>, Double, String, Boolean, String) -> Unit,
+    onUpdatePurchase: (PurchaseEntity, SupplierEntity, List<PurchaseLineItem>, Double, String, Boolean, String) -> Unit,
+    onDeletePurchase: (String) -> Unit
 ) {
     var activeTab by remember { mutableStateOf(0) } // 0=Products, 1=IMEI, 2=Movements, 3=Suppliers & Purchases
     var searchQuery by remember { mutableStateOf("") }
@@ -67,8 +70,12 @@ fun ProductsScreen(
     var refillTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var addImeiTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var barcodeTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var editingSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
     var showSupplierDialog by remember { mutableStateOf(false) }
+    var supplierPendingDelete by remember { mutableStateOf<SupplierEntity?>(null) }
+    var editingPurchase by remember { mutableStateOf<PurchaseEntity?>(null) }
     var showPurchaseDialog by remember { mutableStateOf(false) }
+    var purchasePendingDelete by remember { mutableStateOf<PurchaseEntity?>(null) }
     var purchaseIsReturn by remember { mutableStateOf(false) }
 
     val totalValuation = remember(products) { products.sumOf { it.purchasePrice * it.stockQty } }
@@ -97,6 +104,7 @@ fun ProductsScreen(
                 onClick = {
                     when (activeTab) {
                         3 -> {
+                            editingPurchase = null
                             purchaseIsReturn = false
                             showPurchaseDialog = true
                         }
@@ -366,80 +374,273 @@ fun ProductsScreen(
                 ) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { showSupplierDialog = true }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingSupplier = null
+                                    showSupplierDialog = true
+                                },
+                                modifier = Modifier.weight(1f).testTag("add_supplier_button")
+                            ) {
                                 Icon(Icons.Rounded.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add Supplier")
+                                Text("Add Supplier", fontWeight = FontWeight.Bold)
                             }
                             Button(
                                 onClick = {
+                                    editingPurchase = null
                                     purchaseIsReturn = false
                                     showPurchaseDialog = true
                                 },
                                 enabled = suppliers.isNotEmpty() && products.isNotEmpty(),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).testTag("record_purchase_button")
                             ) {
-                                Text("Record Purchase")
+                                Text("Record Purchase", fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
+                                    editingPurchase = null
                                     purchaseIsReturn = true
                                     showPurchaseDialog = true
                                 },
                                 enabled = suppliers.isNotEmpty() && products.isNotEmpty(),
-                                modifier = Modifier.weight(0.9f)
+                                modifier = Modifier.weight(0.9f).testTag("record_return_button")
                             ) {
-                                Text("Return")
+                                Text("Return", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    val q = searchQuery.trim().lowercase()
+                    val filteredSuppliers = suppliers.filter { sup ->
+                        q.isEmpty() || sup.name.lowercase().contains(q) ||
+                            sup.phone.lowercase().contains(q) || sup.gstin.lowercase().contains(q)
+                    }
+                    val filteredPurchases = purchases.filter { pur ->
+                        q.isEmpty() || pur.purchaseNumber.lowercase().contains(q) ||
+                            pur.supplierName.lowercase().contains(q) ||
+                            pur.note.lowercase().contains(q) ||
+                            pur.purchaseType.lowercase().contains(q)
+                    }
+
+                    item {
+                        Text("Suppliers (${filteredSuppliers.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    }
+                    if (filteredSuppliers.isEmpty()) {
+                        item {
+                            Text(
+                                "No suppliers added yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        items(filteredSuppliers, key = { it.id }) { sup ->
+                            val isDark = isThemeDark()
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
+                                border = card3DBorder(isDark = isDark),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .card3DShadow(cornerRadius = 16.dp, isDark = isDark, elevation = 10.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(sup.name, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                "${sup.phone.ifBlank { "No phone" }} • GSTIN: ${sup.gstin.ifBlank { "N/A" }}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (sup.address.isNotBlank()) {
+                                                Text(
+                                                    sup.address,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                "Purchased: ${Formatters.formatCurrency(sup.totalPurchased, settings.currencySymbol)}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "Balance: ${Formatters.formatCurrency(sup.outstandingBalance, settings.currencySymbol)}",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (sup.outstandingBalance > 0.01) DangerRed else SuccessGreen,
+                                                fontSize = 12.5.sp
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                editingSupplier = sup
+                                                showSupplierDialog = true
+                                            },
+                                            modifier = Modifier.weight(1f).testTag("edit_supplier_${sup.id}"),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { supplierPendingDelete = sup },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                                            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
+                                            modifier = Modifier.weight(1f).testTag("delete_supplier_${sup.id}"),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
                     item {
-                        Text("Suppliers (${suppliers.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Purchase History (${filteredPurchases.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     }
-                    items(suppliers, key = { it.id }) { sup ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(sup.name, fontWeight = FontWeight.Bold)
-                                    Text("${sup.phone} • GSTIN: ${sup.gstin.ifBlank { "N/A" }}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Purchased: ${Formatters.formatCurrency(sup.totalPurchased, settings.currencySymbol)}", fontSize = 12.sp)
-                                    Text(
-                                        "Balance: ${Formatters.formatCurrency(sup.outstandingBalance, settings.currencySymbol)}",
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (sup.outstandingBalance > 0) DangerRed else SuccessGreen,
-                                        fontSize = 12.5.sp
-                                    )
-                                }
-                            }
+                    if (filteredPurchases.isEmpty()) {
+                        item {
+                            Text(
+                                "No purchases recorded yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
                         }
-                    }
-
-                    item {
-                        Text("Purchase History (${purchases.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    items(purchases, key = { it.id }) { pur ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text("${pur.purchaseNumber} (${pur.purchaseType})", fontWeight = FontWeight.Bold)
-                                    Text("${pur.supplierName} • ${Formatters.formatDate(pur.purchaseDateEpochMs)}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(Formatters.formatCurrency(pur.totalAmount, settings.currencySymbol), fontWeight = FontWeight.Bold)
-                                    Text("Due: ${Formatters.formatCurrency(pur.dueAmount, settings.currencySymbol)}", fontSize = 11.sp, color = if (pur.dueAmount > 0) DangerRed else SuccessGreen)
+                    } else {
+                        items(filteredPurchases, key = { it.id }) { pur ->
+                            val isDark = isThemeDark()
+                            val parsedItems = remember(pur.itemsJson) { LineItemJsonCodec.decodePurchaseItems(pur.itemsJson) }
+                            val itemsSummary = remember(parsedItems) {
+                                parsedItems.joinToString(", ") { "${it.productName} × ${it.qty}" }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
+                                border = card3DBorder(isDark = isDark),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .card3DShadow(cornerRadius = 16.dp, isDark = isDark, elevation = 10.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "${pur.purchaseNumber} (${pur.purchaseType})",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                "${pur.supplierName} • ${Formatters.formatDate(pur.purchaseDateEpochMs)} • ${pur.paymentMethod}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (itemsSummary.isNotBlank()) {
+                                                Text(
+                                                    itemsSummary,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            if (pur.note.isNotBlank()) {
+                                                Text(
+                                                    "Note: ${pur.note}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                Formatters.formatCurrency(pur.totalAmount, settings.currencySymbol),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                "Paid: ${Formatters.formatCurrency(pur.paidAmount, settings.currencySymbol)}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SuccessGreen
+                                            )
+                                            Text(
+                                                "Due: ${Formatters.formatCurrency(pur.dueAmount, settings.currencySymbol)}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (pur.dueAmount > 0.01) DangerRed else SuccessGreen
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                editingPurchase = pur
+                                                purchaseIsReturn = pur.purchaseType == "RETURN"
+                                                showPurchaseDialog = true
+                                            },
+                                            enabled = products.isNotEmpty(),
+                                            modifier = Modifier.weight(1f).testTag("edit_purchase_${pur.id}"),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { purchasePendingDelete = pur },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                                            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
+                                            modifier = Modifier.weight(1f).testTag("delete_purchase_${pur.id}"),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -561,17 +762,21 @@ fun ProductsScreen(
     }
 
     if (showSupplierDialog) {
-        var name by remember { mutableStateOf("") }
-        var phone by remember { mutableStateOf("") }
-        var address by remember { mutableStateOf("") }
-        var gstin by remember { mutableStateOf("") }
+        val target = editingSupplier
+        var name by remember(target?.id) { mutableStateOf(target?.name ?: "") }
+        var phone by remember(target?.id) { mutableStateOf(target?.phone ?: "") }
+        var address by remember(target?.id) { mutableStateOf(target?.address ?: "") }
+        var gstin by remember(target?.id) { mutableStateOf(target?.gstin ?: "") }
         AlertDialog(
-            onDismissRequest = { showSupplierDialog = false },
-            title = { Text("Add Supplier") },
+            onDismissRequest = {
+                showSupplierDialog = false
+                editingSupplier = null
+            },
+            title = { Text(if (target == null) "Add Supplier" else "Edit Supplier", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name *") })
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name *") }, modifier = Modifier.testTag("supplier_name_input"))
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.testTag("supplier_phone_input"))
                     OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") })
                     OutlinedTextField(value = gstin, onValueChange = { gstin = it }, label = { Text("GSTIN (Optional)") })
                 }
@@ -580,35 +785,136 @@ fun ProductsScreen(
                 Button(
                     onClick = {
                         if (name.isNotBlank()) {
-                            onSaveSupplier(SupplierEntity(name = name.trim(), phone = phone.trim(), address = address.trim(), gstin = gstin.trim()))
+                            val updated = (target ?: SupplierEntity()).copy(
+                                name = name.trim(),
+                                phone = phone.trim(),
+                                address = address.trim(),
+                                gstin = gstin.trim()
+                            )
+                            onSaveSupplier(updated)
                             showSupplierDialog = false
+                            editingSupplier = null
                         }
                     },
-                    enabled = name.isNotBlank()
+                    enabled = name.isNotBlank(),
+                    modifier = Modifier.testTag("save_supplier_button")
                 ) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showSupplierDialog = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showSupplierDialog = false
+                    editingSupplier = null
+                }) { Text("Cancel") }
+            }
         )
     }
 
-    if (showPurchaseDialog && suppliers.isNotEmpty() && products.isNotEmpty()) {
-        var selectedSup by remember { mutableStateOf(suppliers.first()) }
-        var selectedProd by remember { mutableStateOf(products.first()) }
-        var qtyStr by remember { mutableStateOf("1") }
-        var costStr by remember { mutableStateOf(selectedProd.purchasePrice.toInt().toString()) }
-        var paidStr by remember { mutableStateOf("") }
-        var imeisStr by remember { mutableStateOf("") }
-        var payMethod by remember { mutableStateOf("Bank Transfer") }
-        var note by remember { mutableStateOf("") }
+    supplierPendingDelete?.let { sup ->
+        AlertDialog(
+            onDismissRequest = { supplierPendingDelete = null },
+            title = { Text("Delete Supplier?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Delete supplier \"${sup.name}\"? Existing purchase history records will keep the supplier name.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSupplier(sup.id)
+                        supplierPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_supplier_button")
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { supplierPendingDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPurchaseDialog && products.isNotEmpty() && (suppliers.isNotEmpty() || editingPurchase != null)) {
+        val targetPurchase = editingPurchase
+        val existingItems = remember(targetPurchase?.id, targetPurchase?.itemsJson) {
+            if (targetPurchase != null) LineItemJsonCodec.decodePurchaseItems(targetPurchase.itemsJson) else emptyList()
+        }
+        val firstExistingItem = existingItems.firstOrNull()
+        val supplierOptions = remember(suppliers, targetPurchase?.id) {
+            if (targetPurchase != null && suppliers.none { it.id == targetPurchase.supplierId } && targetPurchase.supplierId.isNotBlank()) {
+                suppliers + SupplierEntity(id = targetPurchase.supplierId, name = targetPurchase.supplierName.ifBlank { "Supplier" })
+            } else {
+                suppliers
+            }
+        }
+        var selectedSup by remember(targetPurchase?.id) {
+            mutableStateOf(
+                supplierOptions.firstOrNull { it.id == targetPurchase?.supplierId }
+                    ?: supplierOptions.first()
+            )
+        }
+        var selectedProd by remember(targetPurchase?.id) {
+            mutableStateOf(
+                products.firstOrNull { it.id == firstExistingItem?.productId }
+                    ?: products.first()
+            )
+        }
+        var qtyStr by remember(targetPurchase?.id) { mutableStateOf((firstExistingItem?.qty ?: 1).toString()) }
+        var costStr by remember(targetPurchase?.id) {
+            val initCost = firstExistingItem?.unitCost ?: selectedProd.purchasePrice
+            mutableStateOf(if (initCost % 1.0 == 0.0) initCost.toInt().toString() else initCost.toString())
+        }
+        var paidStr by remember(targetPurchase?.id) {
+            val initPaid = targetPurchase?.paidAmount
+            mutableStateOf(
+                if (initPaid == null) ""
+                else if (initPaid % 1.0 == 0.0) initPaid.toInt().toString()
+                else initPaid.toString()
+            )
+        }
+        var imeisStr by remember(targetPurchase?.id) {
+            mutableStateOf(firstExistingItem?.imeiList?.joinToString(", ") ?: "")
+        }
+        var payMethod by remember(targetPurchase?.id) {
+            mutableStateOf(targetPurchase?.paymentMethod?.ifBlank { "Bank Transfer" } ?: "Bank Transfer")
+        }
+        var isReturn by remember(targetPurchase?.id, purchaseIsReturn) {
+            mutableStateOf(if (targetPurchase != null) targetPurchase.purchaseType == "RETURN" else purchaseIsReturn)
+        }
+        var note by remember(targetPurchase?.id) { mutableStateOf(targetPurchase?.note ?: "") }
 
         AlertDialog(
-            onDismissRequest = { showPurchaseDialog = false },
-            title = { Text(if (purchaseIsReturn) "Record Purchase Return" else "Record Product Purchase") },
+            onDismissRequest = {
+                showPurchaseDialog = false
+                editingPurchase = null
+            },
+            title = {
+                Text(
+                    when {
+                        targetPurchase != null -> "Edit ${targetPurchase.purchaseNumber}"
+                        isReturn -> "Record Purchase Return"
+                        else -> "Record Product Purchase"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (targetPurchase != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !isReturn,
+                                onClick = { isReturn = false },
+                                label = { Text("Purchase") }
+                            )
+                            FilterChip(
+                                selected = isReturn,
+                                onClick = { isReturn = true },
+                                label = { Text("Return") }
+                            )
+                        }
+                    }
                     Text("Supplier:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        suppliers.forEach { s ->
+                        supplierOptions.forEach { s ->
                             FilterChip(selected = selectedSup.id == s.id, onClick = { selectedSup = s }, label = { Text(s.name) })
                         }
                     }
@@ -617,7 +923,7 @@ fun ProductsScreen(
                         products.forEach { p ->
                             FilterChip(selected = selectedProd.id == p.id, onClick = {
                                 selectedProd = p
-                                costStr = p.purchasePrice.toInt().toString()
+                                costStr = if (p.purchasePrice % 1.0 == 0.0) p.purchasePrice.toInt().toString() else p.purchasePrice.toString()
                             }, label = { Text(p.name) })
                         }
                     }
@@ -626,31 +932,67 @@ fun ProductsScreen(
                         OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Unit Cost") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1.2f))
                     }
                     OutlinedTextField(value = paidStr, onValueChange = { paidStr = it }, label = { Text("Paid Amount (leave blank for full)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    if (!purchaseIsReturn) {
+                    Text("Payment Method:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Cash", "UPI", "Bank Transfer", "Credit").forEach { m ->
+                            FilterChip(selected = payMethod == m, onClick = { payMethod = m }, label = { Text(m) })
+                        }
+                    }
+                    if (!isReturn) {
                         OutlinedTextField(value = imeisStr, onValueChange = { imeisStr = it }, label = { Text("IMEIs (comma separated, optional)") })
                     }
                     OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note / Bill No.") })
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val qty = (qtyStr.toIntOrNull() ?: 1).coerceAtLeast(1)
-                    val cost = (costStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                    val total = qty * cost
-                    val paid = paidStr.toDoubleOrNull() ?: total
-                    val imeis = imeisStr.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                    onRecordPurchase(
-                        selectedSup,
-                        listOf(PurchaseLineItem(selectedProd.id, selectedProd.name, qty, cost, total, imeis)),
-                        paid,
-                        payMethod,
-                        purchaseIsReturn,
-                        note
-                    )
-                    showPurchaseDialog = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        val qty = (qtyStr.toIntOrNull() ?: 1).coerceAtLeast(1)
+                        val cost = (costStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        val total = qty * cost
+                        val paid = (paidStr.toDoubleOrNull() ?: total).coerceIn(0.0, total)
+                        val imeis = if (isReturn) emptyList() else imeisStr.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        val items = listOf(PurchaseLineItem(selectedProd.id, selectedProd.name, qty, cost, total, imeis))
+                        if (targetPurchase != null) {
+                            onUpdatePurchase(targetPurchase, selectedSup, items, paid, payMethod, isReturn, note.trim())
+                        } else {
+                            onRecordPurchase(selectedSup, items, paid, payMethod, isReturn, note.trim())
+                        }
+                        showPurchaseDialog = false
+                        editingPurchase = null
+                    },
+                    modifier = Modifier.testTag("save_purchase_button")
+                ) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showPurchaseDialog = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showPurchaseDialog = false
+                    editingPurchase = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    purchasePendingDelete?.let { pur ->
+        AlertDialog(
+            onDismissRequest = { purchasePendingDelete = null },
+            title = { Text("Delete Purchase?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Delete ${pur.purchaseNumber} (${pur.supplierName})? Product stock, linked IMEIs, and supplier balance will be adjusted automatically.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePurchase(pur.id)
+                        purchasePendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_purchase_button")
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { purchasePendingDelete = null }) { Text("Cancel") }
+            }
         )
     }
 }

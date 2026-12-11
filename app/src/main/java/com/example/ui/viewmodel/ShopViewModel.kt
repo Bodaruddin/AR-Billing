@@ -463,6 +463,43 @@ class ShopViewModel(
         }
     }
 
+    fun updatePurchase(
+        existing: PurchaseEntity,
+        supplier: SupplierEntity,
+        items: List<PurchaseLineItem>,
+        paidAmount: Double,
+        paymentMethod: String,
+        isReturn: Boolean,
+        note: String
+    ) {
+        viewModelScope.launch {
+            val total = items.sumOf { it.lineTotal }
+            val due = (total - paidAmount).coerceAtLeast(0.0)
+            val updated = existing.copy(
+                userId = currentUserId,
+                supplierId = supplier.id,
+                supplierName = supplier.name,
+                totalAmount = total,
+                paidAmount = paidAmount,
+                dueAmount = due,
+                paymentMethod = paymentMethod,
+                purchaseType = if (isReturn) "RETURN" else "PURCHASE",
+                note = note,
+                itemsJson = LineItemJsonCodec.encodePurchaseItems(items),
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+            repository.updatePurchase(updated, items)
+            _toastMessage.value = "${if (isReturn) "Purchase Return" else "Purchase"} ${existing.purchaseNumber} updated"
+        }
+    }
+
+    fun deletePurchase(purchaseId: String) {
+        viewModelScope.launch {
+            repository.deletePurchase(currentUserId, purchaseId)
+            _toastMessage.value = "Purchase deleted"
+        }
+    }
+
     fun createInvoice(
         customer: CustomerEntity?,
         walkInName: String,

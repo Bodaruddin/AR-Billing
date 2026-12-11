@@ -327,7 +327,10 @@ private fun ShopAppRoot(
                                     onQuickRefill = { prod, qty -> viewModel.quickRefillStock(prod, qty) },
                                     onAddImei = viewModel::addImeiToProduct,
                                     onSaveSupplier = viewModel::saveSupplier,
-                                    onRecordPurchase = viewModel::recordPurchase
+                                    onDeleteSupplier = viewModel::deleteSupplier,
+                                    onRecordPurchase = viewModel::recordPurchase,
+                                    onUpdatePurchase = viewModel::updatePurchase,
+                                    onDeletePurchase = viewModel::deletePurchase
                                 )
 
                                 AppDestination.CUSTOMERS -> CustomersScreen(

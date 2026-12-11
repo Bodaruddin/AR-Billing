@@ -194,6 +194,16 @@ class ShopRepository(
         syncEngine.triggerBackgroundSync(purchase.userId)
     }
 
+    suspend fun updatePurchase(purchase: PurchaseEntity, items: List<PurchaseLineItem>) {
+        dao.updatePurchaseAtomic(purchase, items)
+        syncEngine.triggerBackgroundSync(purchase.userId)
+    }
+
+    suspend fun deletePurchase(userId: String, purchaseId: String) {
+        dao.deletePurchaseAtomic(userId, purchaseId)
+        syncEngine.triggerBackgroundSync(userId)
+    }
+
     suspend fun createInvoice(
         invoice: InvoiceEntity,
         items: List<InvoiceLineItem>,

@@ -119,15 +119,15 @@ object BarcodeLabelGenerator {
         } else {
             val w = paperFormat.widthPt
             val h = paperFormat.heightPt
-            val margin = if (paperFormat == PaperFormat.MINI_4X6) 14f else 22f
+            val margin = if (paperFormat == PaperFormat.MINI_4X6) 14f else 20f
             val cols = when (paperFormat) {
                 PaperFormat.MINI_4X6, PaperFormat.A5 -> 2
-                else -> 3
+                else -> 4
             }
-            val colGap = 10f
-            val rowGap = 10f
+            val colGap = 8f
+            val rowGap = 8f
             val cellW = (w - margin * 2f - colGap * (cols - 1)) / cols
-            val cellH = (cellW * 0.48f).coerceIn(70f, 98f)
+            val cellH = (cellW * 0.50f).coerceIn(60f, 92f)
             val rowsPerPage = ((h - margin * 2f + rowGap) / (cellH + rowGap)).toInt().coerceAtLeast(1)
             val perPage = cols * rowsPerPage
 
